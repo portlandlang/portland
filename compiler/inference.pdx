@@ -1703,6 +1703,11 @@ end
 
 # Every `return`'s type inside a statement, walking the branching forms.
 def return_types_in(node, types)
+  # Read as the native build runs it, a `case` is the `if`s it means
+  # (#646), as pinning reads it (#621): each arm with what its test
+  # proved of the subject, and only the arm that runs.
+  plain = native_reading?(types) ? case_as_if(node) : nil
+  return return_types_in(plain, types) if plain.some?
   case node
   in ReturnNode then [return_answer(node, types)]
   in IfNode
