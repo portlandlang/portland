@@ -1503,6 +1503,8 @@ end
 
 def native_value?(type)
   return true if type == IntegerType.new || type == BooleanType.new || type == StringType.new
+  # An array nothing goes into is an empty array (#637).
+  return true if type == unfilled_array
   return true if type in StructType
   return native_hash?(type) if type in HashType
   # An array of Hashes is unbuilt (#607): the runtime has no kind of

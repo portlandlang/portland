@@ -762,7 +762,10 @@ def pin_combination(definition, arguments, handed, leaves, answers, names, stric
   # other combinations do (#572): an empty literal says nothing of what
   # it holds, and the def's other answers do.
   borrowed = empty_literal?(solved) ? answered_array(definition.name, answers, solved) : nil
-  answer = solved == NilType.new ? NOTHING : (borrowed or solved)
+  # Where none does, and every way out is written as the empty array, it
+  # answers an array nothing goes into (#637).
+  unfilled = (solved == EMPTY_ARRAY && borrowed.nil? && written_empty?(called.body, starting, yielding_answers(answers, block), names)) ? unfilled_array : nil
+  answer = solved == NilType.new ? NOTHING : (borrowed or unfilled or solved)
   reason = concrete?(answer) ? nil : "its answer is #{render_type(answer)}"
   PinnedDef.new(name: definition.name, key: key, arguments: arguments, definition: called, parameters: parameters, answer: answer, reason: reason, block: block, answers_nil: solved == NilType.new)
 end
@@ -1451,6 +1454,27 @@ def with_article(type)
   rendered = render_type(type)
   determiner = %w[A E I O U].include?(rendered.slice(0, 1)) ? "an" : "a"
   "#{determiner} #{rendered}"
+end
+
+# Whether every way out of a body that runs is written as the empty array
+# (#637): each `return` in what runs hands `[]`, and so does the body's
+# end, unless a guard that always leaves ends it first. An empty array
+# read from a field or from another def's answer is one a later round
+# may fill, and is not one.
+def written_empty?(body, parameters, answers, names)
+  mutable walk = PinWalk.new(bindings: pairs_as_bindings(parameters), calls: [])
+  mutable reached = []
+  mutable left = false
+  body.each do |statement|
+    next if left
+    left = nil_guard?(statement) && settled_leaves?(statement, with_bindings(answers, walk.bindings))
+    reached << statement
+    walk = pin_statement(statement, walk, answers, names)
+  end
+  ending = reached.last
+  closed = left || (ending in ReturnNode) || ((ending in ArrayNode) && ending.elements.empty?)
+  returns = every_node(reached).select { it in ReturnNode }
+  closed && returns.all? { |found| (found.value in ArrayNode) && found.value.elements.empty? }
 end
 
 # What a def's body reads a `yield` by: what its block answers, and
