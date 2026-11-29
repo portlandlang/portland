@@ -1141,8 +1141,9 @@ def lower_value(node, bindings, context)
     refuse_native("a hash that is never given a pair, #{name}", node) if found == EMPTY_HASH
     return IntermediateConstant.new(type: NilType.new, value: nil) if found == NilType.new
     # A name that may not be there, proved to be a struct, is opened and
-    # read as that struct (#572): an `in` test found it there.
-    if found in MaybeType(inner: StructType)
+    # read as that struct (#572): an `in` test found it there. So is one
+    # `nil?` or `some?` found there (#644).
+    if found in MaybeType
       proved = binding_type(bindings, proved_key(name))
       return IntermediateOpen.new(type: proved, value: IntermediateLocal.new(type: found, name: name), name: name) if proved.some?
     end
