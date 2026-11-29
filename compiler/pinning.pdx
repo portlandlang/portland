@@ -762,7 +762,10 @@ def pin_combination(definition, arguments, handed, leaves, answers, names, stric
   # other combinations do (#572): an empty literal says nothing of what
   # it holds, and the def's other answers do.
   borrowed = empty_literal?(solved) ? answered_array(definition.name, answers, solved) : nil
-  answer = solved == NilType.new ? NOTHING : (borrowed or solved)
+  # Where none does, and the def is no longer waiting on its own answers,
+  # it answers an array nothing goes into (#637).
+  unfilled = (solved == EMPTY_ARRAY && strict) ? unfilled_array : nil
+  answer = solved == NilType.new ? NOTHING : (borrowed or unfilled or solved)
   reason = concrete?(answer) ? nil : "its answer is #{render_type(answer)}"
   PinnedDef.new(name: definition.name, key: key, arguments: arguments, definition: called, parameters: parameters, answer: answer, reason: reason, block: block, answers_nil: solved == NilType.new)
 end

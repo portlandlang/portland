@@ -225,6 +225,14 @@ def alias_survivor(name)
   end
 end
 
+# Whether a test is `empty?` asked of a name that holds an array nothing
+# goes into (#637).
+def always_empty?(test, types)
+  return false unless (test in MethodCallNode) && test.name == "empty?" && test.arguments.empty? && test.block.nil?
+  subject = test.receiver
+  (subject in IdentifierNode) && synthesize_name(subject.name, types) == unfilled_array
+end
+
 # Whether a test is `nil?` asked of a name that holds only nil (#635):
 # one bound to what a def that answers nothing hands back, as a def that
 # reads a struct the program never makes does.
@@ -1782,8 +1790,9 @@ end
 # over.
 def settled_arm(node, types)
   test = node.condition
-  # `nil?` of a name that holds only nil is true (#635).
-  return (node.then_body or []) if always_nil?(test, types)
+  # `nil?` of a name that holds only nil is true (#635), and `empty?` of
+  # one that holds an array nothing goes into (#637).
+  return (node.then_body or []) if always_nil?(test, types) || always_empty?(test, types)
   return nil unless test in MatchTestNode
   # The subject and the pattern as locals, so what an `in` test proves of
   # each holds below it (#607).
@@ -2584,6 +2593,11 @@ def type_function_answer_for(type_name, name)
   else UnknownType.new
   end
 end
+
+# An array nothing goes into (#637): what a def answers whose every way
+# out is the empty array, where no other combination of it says what it
+# holds. It is empty wherever it is read.
+def unfilled_array = ArrayType.new(element: NOTHING)
 
 def universal_answer(name)
   return BooleanType.new if name == "nil?" || name == "some?" || name == "failure?" || name == "eql?"

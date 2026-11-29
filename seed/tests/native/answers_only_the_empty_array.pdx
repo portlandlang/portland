@@ -1,0 +1,23 @@
+# A def whose every way out is the empty array answers an array nothing
+# goes into (#637): it is empty, and what reads its elements never runs.
+struct Box
+  names
+end
+
+def lookup(table)
+  found = table["x"]
+  (found in Box) ? found.names : nil
+end
+
+def lengths(table)
+  listed = lookup(table)
+  return [] if listed.nil?
+  listed.map { it.length }
+end
+
+found = lengths({ "x" => 1 })
+unless found.empty?
+  found.each { puts it }
+end
+p(found.empty? ? 0 : found.length)
+p(found.length)
