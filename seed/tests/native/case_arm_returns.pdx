@@ -1,0 +1,25 @@
+# A return inside a case/in arm for a struct is read with the subject as
+# that struct, and only in the combination the arm runs for (#646).
+struct Leaf
+  value
+end
+
+struct Pair
+  left
+  right
+end
+
+def size_of(leaf) = leaf.value
+
+def total(node)
+  case node
+  in Leaf
+    return size_of(node) if node.value > 0
+    0
+  in Pair then 1
+  end
+end
+
+p(total(Leaf.new(value: 3)))
+p(total(Leaf.new(value: 0)))
+p(total(Pair.new(left: 1, right: 2)))
