@@ -1,0 +1,29 @@
+# A maybe proved there by `nil?` or `some?` is opened where it is read
+# (#644): below a guard that leaves where it is nil, an `||` among them,
+# and in the arm a `some?` found it there.
+def pick(flag)
+  return nil unless flag
+  ["a", "x"]
+end
+
+def ends?(body)
+  return false if body.nil?
+  body.last == "x"
+end
+
+def ends_filled?(body)
+  return false if body.nil? || body.empty?
+  body.last == "x"
+end
+
+def counted(found)
+  return found.length if found.some?
+  0
+end
+
+p(ends?(pick(true)))
+p(ends?(pick(false)))
+p(ends_filled?(pick(true)))
+p(ends_filled?(pick(false)))
+p(counted(pick(true)))
+p(counted(pick(false)))

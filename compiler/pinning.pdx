@@ -1184,7 +1184,7 @@ def rebound(bindings, name, type)
   return with_bound(bindings, name, type) if held.nil?
   # What was proved of the name was proved of what it held (#572), and
   # goes when the name is bound again.
-  if (held in MaybeType(inner: StructType)) && binding_type(bindings, proved_key(name)).some?
+  if (held in MaybeType) && binding_type(bindings, proved_key(name)).some?
     return rebound(without_bound(bindings, proved_key(name)), name, type)
   end
   return bindings if held == type
