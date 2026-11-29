@@ -293,6 +293,8 @@ def llvm_array_kind(type)
   in StringType then 2
   in StructType then 4
   in HashType then 5
+  # An array nothing goes into holds nothing to let go of (#637).
+  in NothingType then 0
   else 3
   end
 end

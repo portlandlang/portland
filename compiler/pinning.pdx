@@ -178,6 +178,17 @@ struct Settled
   fields
 end
 
+# A combination the second pass's round is to pin (#639): the def, what
+# its calls hand it, and the combination kept from the round before
+# where nothing its body read has changed, or nil.
+struct WantedCombination
+  definition
+  arguments
+  handed
+  leaves
+  kept
+end
+
 # Every way out of a body, each with the type it answers: the early
 # returns, and the last statement — an `if` there counting once per arm.
 def answer_candidates(body, parameters, answers, names)
@@ -380,6 +391,49 @@ def changed_between(before, after)
   Changed.new(names: names, keys: answers, owners: answers.map { (it.split("(").first or it) }.uniq)
 end
 
+# A round of the second pass, its combinations checked together (#639).
+# Each is assumed at what it answered the round before, where it was
+# pinned then, and otherwise at what its known ways out give, as the
+# first pass pins it; then each is held to its whole body with all of
+# those assumed at once. Those that fail are dropped from what is
+# assumed, and those whose bodies name a def dropped are checked again,
+# until none fails: what stands holds with all the others. Checked one
+# at a time, each with only its own answer assumed and the rest from the
+# round before, two that call each other trade places from round to
+# round and never settle. One kept from the round before, where nothing
+# its body read has changed, is checked again only once a def it names
+# has been dropped.
+def checked_together(wanted, answers, names, before, mentions)
+  mutable earlier = {}
+  before.each { |found| earlier[found.key] = found if found.pinned? }
+  mutable named = {}
+  mentions.each { |pair| named[pair[0]] = type_at(pair, 1) }
+  mutable standing = wanted.map { |one| (one.kept or earlier[combination_key(one.definition.name, one.arguments, one.handed, one.leaves)] or pin_combination(one.definition, one.arguments, one.handed, one.leaves, answers, names, false)) }
+  mutable asked = wanted.map { it.kept.nil? }
+  while asked.include?(true)
+    assumed = with_bindings(answers, pairs_as_bindings(pinned_answers(standing)))
+    mutable checked = []
+    mutable dropped = []
+    mutable index = 0
+    wanted.each do |one|
+      held = standing[index]
+      if held.pinned? && asked[index]
+        again = pin_combination(one.definition, one.arguments, one.handed, one.leaves, assumed, names, true)
+        dropped << one.definition.name unless again.pinned?
+        checked << again
+      else
+        checked << held
+      end
+      index += 1
+    end
+    standing = checked
+    # A method is named by what follows its type's name.
+    touched = (dropped + dropped.map { (it.split("#").last or it) }).uniq
+    asked = wanted.map { |one| touched.include?(one.definition.name) || !(named[one.definition.name] or []).intersection(touched).empty? }
+  end
+  standing
+end
+
 # Whether a type says everything a code generator needs: no unknown in it.
 def concrete?(type) = type == NOTHING || !holds_unknown?(type)
 
@@ -513,6 +567,25 @@ end
 
 # Whether what a call hands is nothing, by place or by name (#591).
 def handed_nothing?(type) = type == NOTHING || ((type in KeywordType) && type.type == NOTHING)
+
+# The fields a round of the second pass makes, each joined with what it
+# held the round before (#639). A field is made from the sites whose
+# type is known, so one with a site that waits on an answer refused that
+# round reads narrower than it is, and the round made from it trades
+# places with the round before, as answers checked one at a time do.
+# Held so, a field only widens, and the pass settles.
+def held_fields(before, made)
+  mutable held = {}
+  before.each { |pair| held[pair[0]] = type_at(pair, 1) }
+  mutable widened = []
+  made.each do |pair|
+    earlier = held[pair[0]]
+    joined = earlier.nil? ? nil : joined_pair(earlier, type_at(pair, 1))
+    widened << [pair[0], (joined or type_at(pair, 1))]
+  end
+  made_keys = made.map { it[0] }
+  widened + before.reject { made_keys.include?(it[0]) }
+end
 
 # The one type a field made with these holds (#553), or nil where they do
 # not join: the same type throughout; a value and nil or a maybe of it,
@@ -762,7 +835,10 @@ def pin_combination(definition, arguments, handed, leaves, answers, names, stric
   # other combinations do (#572): an empty literal says nothing of what
   # it holds, and the def's other answers do.
   borrowed = empty_literal?(solved) ? answered_array(definition.name, answers, solved) : nil
-  answer = solved == NilType.new ? NOTHING : (borrowed or solved)
+  # Where none does, and every way out is written as the empty array, it
+  # answers an array nothing goes into (#637).
+  unfilled = (solved == EMPTY_ARRAY && borrowed.nil? && written_empty?(called.body, starting, yielding_answers(answers, block), names)) ? unfilled_array : nil
+  answer = solved == NilType.new ? NOTHING : (borrowed or unfilled or solved)
   reason = concrete?(answer) ? nil : "its answer is #{render_type(answer)}"
   PinnedDef.new(name: definition.name, key: key, arguments: arguments, definition: called, parameters: parameters, answer: answer, reason: reason, block: block, answers_nil: solved == NilType.new)
 end
@@ -776,6 +852,7 @@ end
 # afresh.
 def pin_combinations(definitions, calls, answers, names, strict, changed, mentions, before, read)
   mutable pinned = []
+  mutable wanted = []
   before_keys = before.map { it.key }
   read_keys = read.map { it.found.key }
   # The calls are sorted by the name called once, and not searched whole
@@ -800,10 +877,15 @@ def pin_combinations(definitions, calls, answers, names, strict, changed, mentio
       body = held.nil? ? nil : read_keys.index(key)
       steady = body.some? && unaffected?(definition.name, (read[body] or panic("a body read is missing")).keys, changed, mentions)
       kept = steady ? before[held] : nil
-      pinned << (kept or pin_combination(definition, arguments, handed, leaves, answers, names, strict))
+      # The second pass checks a round's combinations together (#639).
+      if strict
+        wanted << WantedCombination.new(definition: definition, arguments: arguments, handed: handed, leaves: leaves, kept: kept)
+      else
+        pinned << (kept or pin_combination(definition, arguments, handed, leaves, answers, names, false))
+      end
     end
   end
-  pinned
+  strict ? checked_together(wanted, answers, names, before, mentions) : pinned
 end
 
 # The calls to the program's defs anywhere inside an expression, each with
@@ -1211,7 +1293,8 @@ def settle_pins(definitions, statements, names, fixed, starting, strict, progres
     gathered = gathered_round(statements, names, answers, pinned, changed, mentions, read_before)
     walk = gathered.walk
     settled = pin_combinations(definitions, walk.calls, answers, names, strict, changed, mentions, pinned, gathered.read)
-    made = settled_fields(walk.calls)
+    # A field in the second pass only widens (#639).
+    made = strict ? held_fields(fields, settled_fields(walk.calls)) : settled_fields(walk.calls)
     found = round_entries(settled, made)
     # Said while it works, where the build was asked to (#543): a round
     # that finds fewer new combinations each time is settling.
@@ -1451,6 +1534,27 @@ def with_article(type)
   rendered = render_type(type)
   determiner = %w[A E I O U].include?(rendered.slice(0, 1)) ? "an" : "a"
   "#{determiner} #{rendered}"
+end
+
+# Whether every way out of a body that runs is written as the empty array
+# (#637): each `return` in what runs hands `[]`, and so does the body's
+# end, unless a guard that always leaves ends it first. An empty array
+# read from a field or from another def's answer is one a later round
+# may fill, and is not one.
+def written_empty?(body, parameters, answers, names)
+  mutable walk = PinWalk.new(bindings: pairs_as_bindings(parameters), calls: [])
+  mutable reached = []
+  mutable left = false
+  body.each do |statement|
+    next if left
+    left = nil_guard?(statement) && settled_leaves?(statement, with_bindings(answers, walk.bindings))
+    reached << statement
+    walk = pin_statement(statement, walk, answers, names)
+  end
+  ending = reached.last
+  closed = left || (ending in ReturnNode) || ((ending in ArrayNode) && ending.elements.empty?)
+  returns = every_node(reached).select { it in ReturnNode }
+  closed && returns.all? { |found| (found.value in ArrayNode) && found.value.elements.empty? }
 end
 
 # What a def's body reads a `yield` by: what its block answers, and
