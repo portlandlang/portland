@@ -1,0 +1,20 @@
+# A body that returns one struct and ends in another answers one of
+# several structs (#641), as an `if` whose arms answer two does (#572).
+struct IntegerType
+end
+
+struct UnknownType
+end
+
+def answer(receiver, name)
+  if name == "abs"
+    return UnknownType.new if receiver == "complex"
+    IntegerType.new
+  else
+    IntegerType.new
+  end
+end
+
+p(answer("complex", "abs"))
+p(answer("integer", "abs"))
+p(answer("complex", "index"))

@@ -2155,7 +2155,11 @@ def synthesize_body(body, mutable types)
     last = statement_answer(statement, types)
     types = bind_after(statement, types, no_bindings)
   end
-  merge_candidates(early + [last])
+  merged = merge_candidates(early + [last])
+  # Read as the native build runs it, a `return` of one struct and an end
+  # in another are one of several (#641), as an `if`'s arms are (#572).
+  return merged unless merged == UnknownType.new && native_reading?(types)
+  (joined_types(early + [last]) or UnknownType.new)
 end
 
 # Builtin results, by receiver type and name — the signatures the evaluator
