@@ -1581,6 +1581,14 @@ def predicate_proof(node, types)
   name = node.receiver.name
   inner = maybe_inner(name, types)
   return no_proof if inner.nil?
+  # Read as the native build runs it, what the name holds is bound beside
+  # it (#644), as an `in` test binds it (#572): the name keeps the maybe
+  # it is stored as, and is opened where it is read.
+  if native_reading?(types)
+    return [bound_one(proved_key(name), inner), no_bindings] if node.name == "some?"
+    return [no_bindings, bound_one(proved_key(name), inner)] if node.name == "nil?"
+    return no_proof
+  end
   return [bound_one(name, inner), bound_one(name, NilType.new)] if node.name == "some?"
   return [bound_one(name, NilType.new), bound_one(name, inner)] if node.name == "nil?"
   no_proof
@@ -2281,9 +2289,9 @@ def synthesize_identifier(node, types)
   # A bound name's type, read through `or` so that what answers is a type
   # and never one that may not be there (#607).
   found = binding_type(types, node.name) or return synthesize_unbound(node, types)
-  # A name that may not be there, proved to be a struct, is that struct
-  # (#572): the proof is bound beside it.
-  return (binding_type(types, proved_key(node.name)) or found) if found in MaybeType(inner: StructType)
+  # A name that may not be there, proved to be a struct (#572), or proved
+  # there (#644), is what it was proved: the proof is bound beside it.
+  return (binding_type(types, proved_key(node.name)) or found) if found in MaybeType
   found
 end
 
