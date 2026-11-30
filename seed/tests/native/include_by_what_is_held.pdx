@@ -11,3 +11,17 @@ p(points.include?(Point.new(x: 4, y: 3)))
 pairs = [[1, 2], [3]]
 p(pairs.include?([3]))
 p(pairs.include?([2, 1]))
+
+# One struct asked of an array of one of several is held as one of them
+# (#572).
+struct Cat
+  name
+end
+
+struct Dog
+  name
+end
+
+pets = [Cat.new(name: "c"), Dog.new(name: "d")]
+p(pets.include?(Dog.new(name: "d")))
+p(pets.include?(Cat.new(name: "d")))

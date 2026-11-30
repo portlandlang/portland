@@ -825,7 +825,16 @@ def lower_library(node, bindings, context)
       handed = [handed[0].with(type: joined)]
     end
   end
-  entry = native_library_entry(plain_of(asked.type), node.name, handed.map { plain_of(it.type) })
+  # One struct handed to an array of one of several is held as one of
+  # them (#572), as `include?(NilType.new)` asks of an array of types: the
+  # row is found by the element's type, and the struct is handed as it is,
+  # a pointer either way.
+  holding = plain_of(asked.type)
+  mutable taken = handed.map { plain_of(it.type) }
+  if (holding in ArrayType) && taken.length == 1 && taken[0] != holding.element && held_as?(taken[0], holding.element)
+    taken = [holding.element]
+  end
+  entry = native_library_entry(plain_of(asked.type), node.name, taken)
   return nil if entry.nil?
   holder = opened_for(asked, node.name)
   if node.name == "include?" && (holder.type in ArrayType)
