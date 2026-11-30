@@ -1,0 +1,17 @@
+# A parameter only ever handed the empty array is the array the body
+# rebinds it to (#591): `found` below holds Notes once one is added.
+struct Note
+  text
+end
+
+def noted(found, text) = found + [Note.new(text: text)]
+
+def notes_for(words, mutable found)
+  words.each do |word|
+    next if word.empty?
+    found = noted(found, word)
+  end
+  found
+end
+
+p(notes_for(["a", "", "b"], []).map { it.text })
