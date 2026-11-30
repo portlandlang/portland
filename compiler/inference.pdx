@@ -1376,16 +1376,19 @@ def native_block_answer(node, arguments, types)
   # A def that never reads what its block answers is handed one that
   # answers nothing (#671), so a `next` in it builds.
   return NOTHING if binding_type(types, unread_block_key(node.name)).some?
+  # A block that did not parse answers nothing (#591).
+  block = node.block
+  return NOTHING unless block in BlockNode
   yielded = yielded_types(types, yields_key(node.name, arguments))
   mutable inner = types
   mutable index = 0
-  node.block.parameters.each do |parameter|
+  block.parameters.each do |parameter|
     type = yielded.nil? ? nil : type_at(yielded, index)
     inner = with_bound(inner, parameter, (type or UnknownType.new))
     index += 1
   end
-  return NOTHING if native_nothing?(node.block.body, inner)
-  found = synthesize_body(node.block.body, inner)
+  return NOTHING if native_nothing?(block.body, inner)
+  found = synthesize_body(block.body, inner)
   return NOTHING if found == NilType.new || holds_unknown?(found)
   found
 end
@@ -2162,14 +2165,17 @@ def synthesize_block_call(node, receiver, types)
   # A block method's answer is a builtin's; on any other receiver it is
   # whatever that receiver's own method says, which is unknown here.
   return UnknownType.new if builtin_methods(receiver).nil?
+  # A block that did not parse says nothing of the call (#591).
+  block = node.block
+  return UnknownType.new unless block in BlockNode
   mutable inner = types
   argument_types = node.arguments.map { synthesize(it, types) }
-  node.block.parameters.each_with_index do |parameter, index|
+  block.parameters.each_with_index do |parameter, index|
     inner = with_bound(inner, parameter, block_parameter_type(receiver, index, node.name, argument_types))
   end
   # A block body may run many times or never — like a loop's, it is read
   # with the names it rebinds already forgotten.
-  body = synthesize_body(node.block.body, forget_types(inner, assigned_names_in_body(node.block.body)))
+  body = synthesize_body(block.body, forget_types(inner, assigned_names_in_body(block.body)))
   case node.name
   when "map", "collect" then ArrayType.new(element: body)
   when "find", "detect", "rfind", "min_by", "max_by"
