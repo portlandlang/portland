@@ -412,7 +412,7 @@ end
 
 def calls_in_block(node, receiver, locals, globals, found)
   block = node.block
-  return found if block.nil?
+  return found unless block in BlockNode
   argument_types = node.arguments.map { synthesize(it, with_bindings(globals, locals)) }
   mutable inner = locals
   block.parameters.each_with_index do |parameter, index|
@@ -549,7 +549,7 @@ end
 # walked with the names it rebinds already forgotten.
 def check_block(node, receiver, scope, found)
   block = node.block
-  return found if block.nil?
+  return found unless block in BlockNode
   entered = block_scope(node, receiver, scope)
   check_body(block.body, forget(entered, assigned_names_in_body(block.body)), found)
 end

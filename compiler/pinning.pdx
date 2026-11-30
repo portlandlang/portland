@@ -507,6 +507,18 @@ def filled_arrays(before, after)
   layer_of(held)
 end
 
+# A combination's parameters, each handed the empty array or Hash bound
+# to the one its body leaves it as (#591): a parameter rebound in the
+# body holds one type, so `found = noted(found, word)` makes `found` the
+# array `noted` answers wherever it is read.
+def filled_parameters(body, parameters, answers, names)
+  return parameters unless parameters.any? { empty_literal?(type_at(it, 1)) }
+  before = pairs_as_bindings(parameters)
+  walk = pin_statements(body, PinWalk.new(bindings: before, calls: []), answers, names)
+  left = filled_arrays(before, walk.bindings)
+  parameters.map { [it[0], (binding_type(left, it[0]) or type_at(it, 1))] }
+end
+
 # Whether an empty literal's type is filled by this one: the empty array
 # by any array, and the empty Hash by any Hash (#607).
 def fills_empty?(empty, type) = (empty == EMPTY_ARRAY && (type in ArrayType)) || (empty == EMPTY_HASH && (type in HashType))
@@ -549,7 +561,10 @@ def handed_arrays(pinned)
     combination.arguments.each do |argument|
       named = argument in KeywordType
       label = named ? argument.label : place.to_s
-      type = named ? argument.type : argument
+      written = named ? argument.type : argument
+      # An empty one is the array the body left its parameter as (#591).
+      parameter = named ? combination.parameters.assoc(label) : combination.parameters[place]
+      type = (empty_literal?(written) && parameter.some?) ? type_at(parameter, 1) : written
       place += 1 unless named
       next unless ((type in ArrayType) || (type in HashType)) && concrete?(type)
       key = handed_array_key(combination.name, label)
@@ -824,7 +839,8 @@ def pin_combination(definition, arguments, handed, leaves, answers, names, stric
     parameters << [parameter.name, (type or UnknownType.new)]
     index += 1
   end
-  block = pinned_block(called, parameters, handed, leaves, answers, names, strict)
+  parameters = filled_parameters(called.body, parameters, answers, names)
+  block =pinned_block(called, parameters, handed, leaves, answers, names, strict)
   # A combination refused for its block keeps what it yields, which a
   # call site reads its block with.
   return unpinned.with(definition: called, parameters: parameters, reason: block.reason, block: block) if block.some? && block.reason.some?
