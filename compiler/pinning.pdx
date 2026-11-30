@@ -1196,8 +1196,9 @@ def rebound(bindings, name, type)
   # A value whose type is not known is not another type: the name keeps
   # the one it has, and a later round reads the value once it is known
   # (#572). Unpinned here, the name would starve the call that makes it
-  # known.
-  return bindings if concrete?(held) && !concrete?(type)
+  # known. An empty array is kept so too, for what is appended to it to
+  # name (#662).
+  return bindings if (concrete?(held) || held == EMPTY_ARRAY) && !concrete?(type)
   widened = joined_pair(held, type)
   return bindings if widened == held
   with_bound(bindings, name, (widened or UnknownType.new))
