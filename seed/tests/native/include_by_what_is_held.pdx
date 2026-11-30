@@ -1,0 +1,27 @@
+# `include?` of an array of structs, or of arrays (#560), asks by what
+# each holds (#579), as the seed does.
+struct Point
+  x
+  y
+end
+
+points = [Point.new(x: 1, y: 2), Point.new(x: 3, y: 4)]
+p(points.include?(Point.new(x: 3, y: 4)))
+p(points.include?(Point.new(x: 4, y: 3)))
+pairs = [[1, 2], [3]]
+p(pairs.include?([3]))
+p(pairs.include?([2, 1]))
+
+# One struct asked of an array of one of several is held as one of them
+# (#572).
+struct Cat
+  name
+end
+
+struct Dog
+  name
+end
+
+pets = [Cat.new(name: "c"), Dog.new(name: "d")]
+p(pets.include?(Dog.new(name: "d")))
+p(pets.include?(Cat.new(name: "d")))
