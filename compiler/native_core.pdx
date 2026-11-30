@@ -158,6 +158,10 @@ NATIVE_CORE_SOURCE = <<~PORTLAND
       self
     end
 
+    def empty?
+      self.length == 0
+    end
+
     def map
       mutable gathered = []
       self.each do |key, value|
