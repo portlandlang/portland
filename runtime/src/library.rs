@@ -64,8 +64,9 @@ pub unsafe extern "C" fn portland_array_drop(
     unsafe { portland_array_slice(array, count, i64::MAX) }
 }
 
-/// `array.include?(value)`: whether an element equals the value, a
-/// String by the equality a String has.
+/// `array.include?(value)`: whether an element equals the value, by the
+/// equality its kind has: a String's, and an array's and a struct's by
+/// what they hold (#579, #560).
 ///
 /// # Safety
 /// `array` is null or points at a live array, and `value` is a word of
@@ -77,12 +78,10 @@ pub unsafe extern "C" fn portland_array_include(array: *mut ArrayBlock, value: i
             return false;
         }
         let elements = std::slice::from_raw_parts(elements_of(array), (*array).length as usize);
-        match (*array).kind {
-            STRINGS => elements.iter().any(|element| {
-                portland_string_equal(*element as *const StringBlock, value as *const StringBlock)
-            }),
-            _ => elements.contains(&value),
-        }
+        let kind = (*array).kind;
+        elements
+            .iter()
+            .any(|element| words_equal(kind, *element, value))
     }
 }
 
