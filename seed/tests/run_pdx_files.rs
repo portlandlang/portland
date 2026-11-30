@@ -6453,30 +6453,30 @@ fn portland_refusals_render_the_house_voice() {
         &driver,
         format!(
             "require_relative \"{library}\"\n\
-             puts render_refusal([\"condition\", \"if\", StringType.new, \"name\"])\n\
-             puts render_refusal([\"condition\", \"if\", MaybeType.new(inner: StructType.new(name: \"User\")), \"user\"])\n\
-             puts render_refusal([\"condition\", \"if\", MaybeType.new(inner: IntegerType.new), nil])\n\
-             puts render_refusal([\"condition\", \"while\", IntegerType.new, nil])\n\
-             puts render_refusal([\"operand\", \"&&\", StringType.new])\n\
-             puts render_refusal([\"no_method\", \"token\", StructType.new(name: \"Token\"), \"knd\"])\n\
-             puts render_refusal([\"no_method\", \"count\", IntegerType.new, \"knd\"])\n\
-             puts render_refusal([\"no_method\", \"\\\"Shane\\\"\", StringType.new, \"knd\"])\n\
-             puts render_refusal([\"no_method\", \"\\\"Lorem ipsum dolor sit amet, consectetur adipiscing elit\\\"\", StringType.new, \"knd\"])\n\
-             puts render_refusal([\"no_method\", \"orders.select.map.first.second.third.fourth.fifth\", StringType.new, \"knd\"])\n\
-             puts render_refusal([\"unhandled_maybe\", \"users.first\", MaybeType.new(inner: StringType.new), \"upcase\"])\n\
-             puts render_refusal([\"operator\", \"+\", StringType.new, IntegerType.new])\n\
-             puts render_refusal([\"unary\", \"-\", StringType.new])\n\
-             puts render_refusal([\"annotation\", \"handle\", IntegerType.new, \"String\"])\n\
-             puts render_refusal([\"arity\", \"greet\", \"1\", 0])\n\
-             puts render_refusal([\"arity\", \"greet\", \"1 to 2\", 0])\n\
-             puts render_refusal([\"coverage\", \"nil\"])\n\
-             puts render_refusal([\"coverage\", \"the present case\"])\n\
-             puts render_refusal([\"contract\", \"token\", StructType.new(name: \"Token\"), \"greet\", [\"demands\", [\".upcase\", \"+\"]]])\n\
-             puts render_refusal([\"contract\", \"box\", StructType.new(name: \"Box\"), \"show\", [\"trait\", \"Describable\"]])\n\
-             puts render_refusal([\"alias\", \"to_int\", \"to_i\"])\n\
-             puts render_location([12, \"puts name.knd\"])\n\
-             puts render_report([[[\"coverage\", \"nil\"], [3, \"case top\", nil]], [[\"arity\", \"greet\", \"1\", 0], nil]])\n\
-             puts render_refusal([\"undefined\", \"SOME_SIGNIFICANT_NUMBER\"])\n\
+             puts render_refusal(ConditionRefusal.new(construct: \"if\", spelling: \"name\", type: StringType.new))\n\
+             puts render_refusal(ConditionRefusal.new(construct: \"if\", spelling: \"user\", type: MaybeType.new(inner: StructType.new(name: \"User\"))))\n\
+             puts render_refusal(ConditionRefusal.new(construct: \"if\", spelling: nil, type: MaybeType.new(inner: IntegerType.new)))\n\
+             puts render_refusal(ConditionRefusal.new(construct: \"while\", spelling: nil, type: IntegerType.new))\n\
+             puts render_refusal(OperandRefusal.new(operator: \"&&\", type: StringType.new))\n\
+             puts render_refusal(NoMethodRefusal.new(name: \"knd\", spelling: \"token\", type: StructType.new(name: \"Token\")))\n\
+             puts render_refusal(NoMethodRefusal.new(name: \"knd\", spelling: \"count\", type: IntegerType.new))\n\
+             puts render_refusal(NoMethodRefusal.new(name: \"knd\", spelling: \"\\\"Shane\\\"\", type: StringType.new))\n\
+             puts render_refusal(NoMethodRefusal.new(name: \"knd\", spelling: \"\\\"Lorem ipsum dolor sit amet, consectetur adipiscing elit\\\"\", type: StringType.new))\n\
+             puts render_refusal(NoMethodRefusal.new(name: \"knd\", spelling: \"orders.select.map.first.second.third.fourth.fifth\", type: StringType.new))\n\
+             puts render_refusal(UnhandledMaybeRefusal.new(name: \"upcase\", spelling: \"users.first\", type: MaybeType.new(inner: StringType.new)))\n\
+             puts render_refusal(OperatorRefusal.new(left: StringType.new, operator: \"+\", right: IntegerType.new))\n\
+             puts render_refusal(UnaryRefusal.new(operand: StringType.new, operator: \"-\"))\n\
+             puts render_refusal(AnnotationRefusal.new(computed: IntegerType.new, name: \"handle\", written: \"String\"))\n\
+             puts render_refusal(ArityRefusal.new(expected: \"1\", got: 0, name: \"greet\"))\n\
+             puts render_refusal(ArityRefusal.new(expected: \"1 to 2\", got: 0, name: \"greet\"))\n\
+             puts render_refusal(CoverageRefusal.new(missing: \"nil\"))\n\
+             puts render_refusal(CoverageRefusal.new(missing: \"the present case\"))\n\
+             puts render_refusal(ContractRefusal.new(def_name: \"greet\", spelling: \"token\", type: StructType.new(name: \"Token\"), wanted: WantedDemands.new(demands: [\".upcase\", \"+\"])))\n\
+             puts render_refusal(ContractRefusal.new(def_name: \"show\", spelling: \"box\", type: StructType.new(name: \"Box\"), wanted: WantedTrait.new(name: \"Describable\")))\n\
+             puts render_refusal(AliasRefusal.new(name: \"to_int\", survivor: \"to_i\"))\n\
+             puts render_location(Location.new(file: nil, line: 12, text: \"puts name.knd\"))\n\
+             puts render_report([Found.new(location: Location.new(file: nil, line: 3, text: \"case top\"), refusal: CoverageRefusal.new(missing: \"nil\")), Found.new(location: nil, refusal: ArityRefusal.new(expected: \"1\", got: 0, name: \"greet\"))])\n\
+             puts render_refusal(UndefinedRefusal.new(name: \"SOME_SIGNIFICANT_NUMBER\"))\n\
              nodes = parse_program(lex(\"users.first.name\\nitems[0]\\nx&.y\\n\\\"hi\\\"\\ngreet(1)\\n\"))\n\
              nodes.each do |node|\n\
              \x20 spelling = spell_node(node) or \"nil\"\n\

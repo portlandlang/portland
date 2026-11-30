@@ -4,28 +4,10 @@
 # A library: require_relative "refusals", then noted(found, refusal,
 # location) to add a refusal to what a walk has found, report(found) to
 # refuse with all of it at once, or render_refusal(refusal) to read one
-# sentence. A refusal is a tagged array, the checker's private shape — no
-# check builds a sentence of its own, so every ruling in ADR 0047 is a
-# line here rather than a habit spread across call sites:
-#
-#   ["condition", construct, type, spelling]  — a non-boolean condition
-#   ["operand", operator, type]               — a non-boolean && or || side
-#   ["boolean_maybe_or", spelling]            — || on a Boolean? (ADR 0007, #219)
-#   ["dead_or", spelling, type]               — || whose left is never absent (ADR 0007, #219)
-#   ["no_method", spelling, type, name]       — a method the type lacks
-#   ["unhandled_maybe", spelling, type, name] — a maybe used as plain
-#   ["operator", operator, left, right]       — mismatched binary operands
-#   ["unary", operator, operand]              — a mismatched unary operand
-#   ["annotation", name, computed, written]   — an annotation that lies; written is the source's text
-#   ["arity", name, expected, got]            — the wrong argument count
-#   ["coverage", missing]                     — a case/in over a maybe or a Boolean leaving a case (ADR 0035)
-#   ["contract", spelling, type, def, wanted] — a call handing a def what its body cannot use (ADR 0048);
-#                                               wanted is ["trait", name] or ["demands", [...]]
-#   ["alias", name, survivor]                 — a false alias (ADR 0036), the seed's sentence moved earlier
-#   ["sentence", words]                       — a sentence an earlier ADR pinned whole (0034, 0035)
-#   ["undefined", name]                       — a bare name no local, def, builtin, or type answers (#98)
-#   ["undefined_struct", name]                — a struct made above the line that writes it (#514)
-#   ["undefined_trait", name]                 — a trait included above the line that writes it (#514)
+# sentence. A refusal is a struct, one for each kind, the checker's
+# private shape (#649) — no check builds a sentence of its own, so every
+# ruling in ADR 0047 is a line here rather than a habit spread across
+# call sites.
 #
 # A spelling is the offending expression written back as source, or nil
 # where spell_node cannot write it faithfully — and a refusal that wants a
@@ -42,6 +24,177 @@
 
 require_relative "core"
 require_relative "inference"
+
+# A false alias (ADR 0036), the seed's sentence moved earlier.
+struct AliasRefusal
+  name
+  survivor
+end
+
+# An annotation that lies: `written` is the source's text.
+struct AnnotationRefusal
+  computed
+  name
+  written
+end
+
+# The wrong argument count: `expected` is the seed's own count spelling,
+# `got` how many were handed.
+struct ArityRefusal
+  expected
+  got
+  name
+end
+
+# `||` on a Boolean? (ADR 0007, #219).
+struct BooleanMaybeOrRefusal
+  spelling
+end
+
+# A def named as a builtin is (ADR 0052).
+struct BuiltinRefusal
+  name
+end
+
+# A condition that is not a boolean.
+struct ConditionRefusal
+  construct
+  spelling
+  type
+end
+
+# A constant made mutable (ADR 0053).
+struct ConstantMutableRefusal
+  name
+end
+
+# A constant bound again (ADR 0053).
+struct ConstantReboundRefusal
+  name
+end
+
+# A call handing a def what its body cannot use (ADR 0048): `wanted` is a
+# WantedTrait or WantedDemands.
+struct ContractRefusal
+  def_name
+  spelling
+  type
+  wanted
+end
+
+# A def named as a core type is.
+struct CoreTypeRefusal
+  name
+end
+
+# A case/in over a maybe or a Boolean leaving a case (ADR 0035).
+struct CoverageRefusal
+  missing
+end
+
+# `||` whose left is never absent (ADR 0007, #219).
+struct DeadOrRefusal
+  spelling
+  type
+end
+
+# A refusal noted, and where it points, or nil where it points nowhere.
+struct Found
+  location
+  refusal
+end
+
+# Where a refusal points (#89): the line's number, the line as written,
+# and the file, or nil where the program is one file (#94).
+struct Location
+  file
+  line
+  text
+end
+
+# A single capital for a name.
+struct LoneCapitalRefusal
+  name
+end
+
+# A method the type lacks.
+struct NoMethodRefusal
+  name
+  spelling
+  type
+end
+
+# A side of `&&` or `||` that is not a boolean.
+struct OperandRefusal
+  operator
+  type
+end
+
+# Mismatched binary operands.
+struct OperatorRefusal
+  left
+  operator
+  right
+end
+
+# A name defined twice (ADR 0052).
+struct RedefinedRefusal
+  name
+end
+
+# A removed Ruby spelling (#135).
+struct RetiredRefusal
+  name
+end
+
+# A sentence an earlier ADR pinned whole (0034, 0035).
+struct SentenceRefusal
+  words
+end
+
+# `%` on a string, which is formatting.
+struct StringPercentRefusal
+end
+
+# A mismatched unary operand.
+struct UnaryRefusal
+  operand
+  operator
+end
+
+# A bare name no local, def, builtin, or type answers (#98).
+struct UndefinedRefusal
+  name
+end
+
+# A struct made above the line that writes it (#514).
+struct UndefinedStructRefusal
+  name
+end
+
+# A trait included above the line that writes it (#514).
+struct UndefinedTraitRefusal
+  name
+end
+
+# A maybe used as plain.
+struct UnhandledMaybeRefusal
+  name
+  spelling
+  type
+end
+
+# What a contract refusal names (ADR 0048 §2): the demands the argument
+# lacks.
+struct WantedDemands
+  demands
+end
+
+# What a contract refusal names (ADR 0048 §2): the trait whose method set
+# is exactly the whole contract.
+struct WantedTrait
+  name
+end
 
 # `a Token`, `an Integer`, `a [Integer]` — the article follows the
 # rendering's first letter, so no wording ever hard-codes one.
@@ -60,7 +213,7 @@ end
 
 # A refusal noted for the report: the checker's walk threads a list of
 # these and refuses once at the end (the ruling of 2026-09-24).
-def noted(found, refusal, location) = found + [[refusal, location]]
+def noted(found, refusal, location) = found + [Found.new(location: location, refusal: refusal)]
 
 # `expected` is the seed's own count spelling — `1`, or `1 to 2` — and
 # only a lone 1 is singular.
@@ -70,8 +223,8 @@ def plural(noun, expected)
 end
 
 def render_block(entry)
-  words = render_refusal(entry.first)
-  location = type_at(entry, 1)
+  words = render_refusal(entry.refusal)
+  location = entry.location
   return words if location.nil?
   words + "\n" + render_location(location)
 end
@@ -97,9 +250,9 @@ end
 # the sentence — and the file before the number where a program spans
 # more than one (#94). One function, so the shape is one edit.
 def render_location(location)
-  line = location.first
-  text = type_at(location, 1) or ""
-  file = type_at(location, 2)
+  line = location.line
+  text = location.text
+  file = location.file
   return "  #{line} | #{text.lstrip}" if file.nil?
   "  #{file}:#{line} | #{text.lstrip}"
 end
@@ -114,41 +267,41 @@ end
 
 def render_refusal(refusal)
   case refusal
-  in ["condition", construct, type, spelling] then render_condition(construct, type, spelling)
-  in ["operand", operator, type] then "#{spelled(operator)} needs true or false, got #{render_type(type)}"
+  in ConditionRefusal(construct:, type:, spelling:) then render_condition(construct, type, spelling)
+  in OperandRefusal(operator:, type:) then "#{spelled(operator)} needs true or false, got #{render_type(type)}"
   # ADR 0007's never-guess pair (#219): the three states named, then the
   # two spellings that each say one thing.
-  in ["boolean_maybe_or", spelling] then sentence("#{spelled(spelling)} is Boolean?, which is true, false, or nil, so 'or' cannot tell which no it means", "test #{spelled(spelling + ".nil?")} for absence, or #{spelled(spelling + " == true")}")
-  in ["dead_or", spelling, type] then sentence("#{spelled(spelling)} is #{a_type(type)}, never absent, so the right side of 'or' never runs", "drop it")
-  in ["no_method", spelling, type, name] then "#{spelled(spelling)} is #{a_type(type)}, which has no method #{spelled(name)}"
-  in ["unhandled_maybe", spelling, type, name] then sentence("#{spelled(spelling)} is #{a_type(type)}", "handle the nil case before #{spelled("." + name)}")
-  in ["operator", operator, left, right] then "cannot apply #{spelled(operator)} to #{render_type(left)} and #{render_type(right)}"
-  in ["string_percent"] then "'%' on a string is formatting, which is spelled 'format(\"%d\", x)' here"
-  in ["unary", operator, operand] then "cannot apply #{spelled(operator)} to #{render_type(operand)}"
-  in ["annotation", name, computed, written] then sentence("#{spelled(name)} answers #{render_type(computed)}, not the annotated #{written}", "change one")
-  in ["arity", name, expected, got] then "#{name} expects #{expected} #{plural("argument", expected)}, got #{got}"
-  in ["coverage", missing] then sentence("case/in does not cover #{missing}", "add the arm, or an else")
-  in ["contract", spelling, type, def_name, wanted] then "#{spelled(spelling)} is #{a_type(type)}, but #{spelled(def_name)} needs #{render_wanted(wanted)}"
+  in BooleanMaybeOrRefusal(spelling:) then sentence("#{spelled(spelling)} is Boolean?, which is true, false, or nil, so 'or' cannot tell which no it means", "test #{spelled(spelling + ".nil?")} for absence, or #{spelled(spelling + " == true")}")
+  in DeadOrRefusal(spelling:, type:) then sentence("#{spelled(spelling)} is #{a_type(type)}, never absent, so the right side of 'or' never runs", "drop it")
+  in NoMethodRefusal(spelling:, type:, name:) then "#{spelled(spelling)} is #{a_type(type)}, which has no method #{spelled(name)}"
+  in UnhandledMaybeRefusal(spelling:, type:, name:) then sentence("#{spelled(spelling)} is #{a_type(type)}", "handle the nil case before #{spelled("." + name)}")
+  in OperatorRefusal(operator:, left:, right:) then "cannot apply #{spelled(operator)} to #{render_type(left)} and #{render_type(right)}"
+  in StringPercentRefusal then "'%' on a string is formatting, which is spelled 'format(\"%d\", x)' here"
+  in UnaryRefusal(operator:, operand:) then "cannot apply #{spelled(operator)} to #{render_type(operand)}"
+  in AnnotationRefusal(name:, computed:, written:) then sentence("#{spelled(name)} answers #{render_type(computed)}, not the annotated #{written}", "change one")
+  in ArityRefusal(name:, expected:, got:) then "#{name} expects #{expected} #{plural("argument", expected)}, got #{got}"
+  in CoverageRefusal(missing:) then sentence("case/in does not cover #{missing}", "add the arm, or an else")
+  in ContractRefusal(spelling:, type:, def_name:, wanted:) then "#{spelled(spelling)} is #{a_type(type)}, but #{spelled(def_name)} needs #{render_wanted(wanted)}"
   # The seed's own words, moved to build time (ADR 0034 §2): no quotes.
-  in ["alias", name, survivor] then "#{name} is spelled #{survivor} here"
+  in AliasRefusal(name:, survivor:) then "#{name} is spelled #{survivor} here"
   # A sentence pinned by an earlier ADR (0034, 0035), carried whole.
-  in ["sentence", words] then words
-  in ["undefined", name] then "#{spelled(name)} is not defined"
+  in SentenceRefusal(words:) then words
+  in UndefinedRefusal(name:) then "#{spelled(name)} is not defined"
   # A struct made, or a trait included, above the line that writes it
   # (#514): the seed's runtime sentences, said at build.
-  in ["undefined_struct", name] then "undefined struct #{name}"
-  in ["undefined_trait", name] then "undefined trait #{name}"
+  in UndefinedStructRefusal(name:) then "undefined struct #{name}"
+  in UndefinedTraitRefusal(name:) then "undefined trait #{name}"
   # A removed Ruby spelling (#135): the rewrite its ledger page names, the
   # lexer's table (every file in view loads it first).
-  in ["retired", name] then retired_sentence(name) or "#{spelled(name)} is not defined"
+  in RetiredRefusal(name:) then retired_sentence(name) or "#{spelled(name)} is not defined"
   # One definition per name (ADR 0052) and constants (ADR 0053): the seed's
   # runtime sentences, said at build with the line beneath.
-  in ["redefined", name] then sentence("#{spelled(name)} is already defined", "rename one")
-  in ["builtin", name] then sentence("#{spelled(name)} is a builtin", "rename yours")
-  in ["core_type", name] then core_type_sentence(name)
-  in ["constant_rebound", name] then sentence("#{spelled(name)} is a constant", "it is bound once")
-  in ["constant_mutable", name] then sentence("#{spelled(name)} is a constant", "a constant cannot be mutable")
-  in ["lone_capital", name] then sentence("#{spelled(name)} is a single capital", "spell a constant with two characters or more, a local in lowercase")
+  in RedefinedRefusal(name:) then sentence("#{spelled(name)} is already defined", "rename one")
+  in BuiltinRefusal(name:) then sentence("#{spelled(name)} is a builtin", "rename yours")
+  in CoreTypeRefusal(name:) then core_type_sentence(name)
+  in ConstantReboundRefusal(name:) then sentence("#{spelled(name)} is a constant", "it is bound once")
+  in ConstantMutableRefusal(name:) then sentence("#{spelled(name)} is a constant", "a constant cannot be mutable")
+  in LoneCapitalRefusal(name:) then sentence("#{spelled(name)} is a single capital", "spell a constant with two characters or more, a local in lowercase")
   else
     panic "refusals: no sentence for #{refusal.inspect}"
   end
@@ -168,8 +321,8 @@ end
 # demands the argument lacks, each in its quotes.
 def render_wanted(wanted)
   case wanted
-  in ["trait", name] then name
-  in ["demands", demands] then demands.map { spelled(it) }.join(", ")
+  in WantedTrait(name:) then name
+  in WantedDemands(demands:) then demands.map { spelled(it) }.join(", ")
   else
     panic "refusals: no rendering for #{wanted.inspect}"
   end

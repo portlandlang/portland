@@ -182,6 +182,12 @@ struct SharpenedParameter
   type
 end
 
+# A refusal found, keyed by where the source has it (in_source_order).
+struct SourceOrdered
+  found
+  key
+end
+
 # A name the top level reads when a line of it runs (#514): read as a name
 # (`name`), as a struct being made (`made`), or as a trait a struct
 # includes (`trait`), and the node at the top level whose line reads it.
@@ -449,7 +455,7 @@ def check_annotations(nodes, source, scope, mutable found)
     computed = synthesize_name(node.name, scope.globals)
     next unless known?(computed)
     next if render_type(computed) == written
-    found = noted(found, ["annotation", node.name, computed, written], locate(node, scope))
+    found = noted(found, AnnotationRefusal.new(computed: computed, name: node.name, written: written), locate(node, scope))
   end
   found
 end
@@ -465,7 +471,7 @@ def check_argument(call, argument, entry, scope, found)
   return found if missing.empty?
   spelling = spell_node(argument)
   return found if spelling.nil?
-  noted(found, ["contract", spelling, type, def_name, wanted_by(demands, missing, scope)], locate(call, scope))
+  noted(found, ContractRefusal.new(def_name: def_name, spelling: spelling, type: type, wanted: wanted_by(demands, missing, scope)), locate(call, scope))
 end
 
 # The sixth wording, the seed's own moved to build time (ADR 0034 §2,
@@ -482,7 +488,7 @@ def check_arity(node, scope, found)
   given = node.arguments.reject { it in KeywordArgumentNode }.length
   return found if given >= required && given <= total
   expected = if required == total then required.to_s else "#{required} to #{total}" end
-  noted(found, ["arity", node.name, expected, given], locate(node, scope))
+  noted(found, ArityRefusal.new(expected: expected, got: given, name: node.name), locate(node, scope))
 end
 
 # A block body may run many times or never, so — like a loop's — it is
@@ -515,7 +521,7 @@ def check_boolean_coverage(node, scope, found)
   return found unless subject == BooleanType.new
   left_out = uncovered_booleans(unguarded_arms(node).map { it.pattern })
   return found if left_out.nil? || left_out.empty?
-  noted(found, ["coverage", left_out.join(", ")], locate(node, scope))
+  noted(found, CoverageRefusal.new(missing: left_out.join(", ")), locate(node, scope))
 end
 
 # Shape 2 for builtin receivers (#88): the seed's own answers, tabled in
@@ -532,13 +538,13 @@ def check_builtin_method(node, receiver, scope, found)
   return found if methods.include?(node.name)
   # A false alias keeps the seed's own refusal, moved earlier (ADR 0034 §2).
   survivor = alias_survivor(node.name)
-  return noted(found, ["alias", node.name, survivor], locate(node, scope)) unless survivor.nil?
+  return noted(found, AliasRefusal.new(name: node.name, survivor: survivor), locate(node, scope)) unless survivor.nil?
   # A removed Ruby method names its rewrite (#135): `fetch`, `push`,
   # `freeze`, `send`, and kin.
-  return noted(found, ["retired", node.name], locate(node, scope)) unless retired_sentence(node.name).nil?
+  return noted(found, RetiredRefusal.new(name: node.name), locate(node, scope)) unless retired_sentence(node.name).nil?
   spelling = spell_node(node.receiver)
   return found if spelling.nil?
-  noted(found, ["no_method", spelling, receiver, node.name], locate(node, scope))
+  noted(found, NoMethodRefusal.new(name: node.name, spelling: spelling, type: receiver), locate(node, scope))
 end
 
 def check_call(node, scope, mutable found)
@@ -582,7 +588,7 @@ end
 # cannot fire. The first refusal with no oracle behind it (ADR 0034 §3).
 def check_case_pattern(pattern, scope, mutable found)
   if cases_named(scope.enums, pattern.name).empty?
-    found = noted(found, ["sentence", "in :#{pattern.name} can never match — no enum declares a case :#{pattern.name}"], locate(pattern, scope))
+    found = noted(found, SentenceRefusal.new(words: "in :#{pattern.name} can never match — no enum declares a case :#{pattern.name}"), locate(pattern, scope))
   end
   pattern.payload.each do |entry|
     found = check_pattern(entry.pattern, scope, found)
@@ -627,7 +633,7 @@ def check_condition(construct, node, scope, found)
   type = synthesize(condition, known_types(scope))
   return found if type == BooleanType.new
   return found unless known?(type)
-  noted(found, ["condition", construct, type, spell_node(condition)], locate(node, scope))
+  noted(found, ConditionRefusal.new(construct: construct, spelling: spell_node(condition), type: type), locate(node, scope))
 end
 
 # `:paid(on: x)` — the seed's three runtime refusals, made at build time
@@ -635,15 +641,15 @@ end
 # line runs; this reaches them because the line was written.
 def check_construction(node, scope, mutable found)
   declarations = cases_named(scope.enums, node.name)
-  return noted(found, ["sentence", "no enum declares a case :#{node.name}"], locate(node, scope)) if declarations.empty?
+  return noted(found, SentenceRefusal.new(words: "no enum declares a case :#{node.name}"), locate(node, scope)) if declarations.empty?
   labels = value_at_checked(declarations.first, 1)
   declarations.each do |declaration|
-    return noted(found, ["sentence", "two enums declare :#{node.name} with different payloads — the seed cannot tell them apart"], locate(node, scope)) unless value_at_checked(declaration, 1) == labels
+    return noted(found, SentenceRefusal.new(words: "two enums declare :#{node.name} with different payloads — the seed cannot tell them apart"), locate(node, scope)) unless value_at_checked(declaration, 1) == labels
   end
   given = node.payload.map { it.label }
   unless given == labels
     wanted = labels.map { it + ":" }.join(", ")
-    return noted(found, ["sentence", "`:#{node.name}` takes (#{wanted})"], locate(node, scope))
+    return noted(found, SentenceRefusal.new(words: "`:#{node.name}` takes (#{wanted})"), locate(node, scope))
   end
   node.payload.each do |argument|
     found = check_node(argument.value, scope, found)
@@ -698,8 +704,8 @@ def check_defined(name, node, scope, found)
   # A builtin type's bare name is the type as a value (ADR 0074).
   return found if %w[Array Boolean Complex Float Hash Integer MatchData Random Range Rational Regexp Set String Symbol].include?(name)
   # A removed Ruby spelling names its rewrite instead (#135).
-  return noted(found, ["retired", name], locate(node, scope)) unless retired_sentence(name).nil?
-  noted(found, ["undefined", name], locate(node, scope))
+  return noted(found, RetiredRefusal.new(name: name), locate(node, scope)) unless retired_sentence(name).nil?
+  noted(found, UndefinedRefusal.new(name: name), locate(node, scope))
 end
 
 # An enum is established by a payload-carrying arm and by nothing else
@@ -720,7 +726,7 @@ def check_enum_coverage(node, arms, scope, found)
   missing = cases_of(enums, owner).reject { covered.include?(it) }
   return found if missing.empty?
   named = missing.map { ":" + it }.join(", ")
-  noted(found, ["sentence", "case/in does not cover #{named} — add the arm, or an else"], locate(node, scope))
+  noted(found, SentenceRefusal.new(words: "case/in does not cover #{named} — add the arm, or an else"), locate(node, scope))
 end
 
 # Family three (#86): the reserved names, one list in one place. The seed
@@ -740,7 +746,7 @@ def check_implicit_conversions(methods, scope, mutable found)
     next unless method in DefNode
     survivor = alias_survivor(method.name)
     next if survivor.nil?
-    found = noted(found, ["sentence", "#{method.name} is Ruby's implicit conversion, which nothing here calls — define #{survivor}"], locate(method, scope))
+    found = noted(found, SentenceRefusal.new(words: "#{method.name} is Ruby's implicit conversion, which nothing here calls — define #{survivor}"), locate(method, scope))
   end
   found
 end
@@ -756,7 +762,7 @@ def check_maybe_coverage(node, scope, mutable found)
   return found unless subject in MaybeType
   return found unless known?(subject)
   patterns = unguarded_arms(node).map { it.pattern }
-  found = noted(found, ["coverage", "nil"], locate(node, scope)) unless patterns.any? { covers_nil?(it) }
+  found = noted(found, CoverageRefusal.new(missing: "nil"), locate(node, scope)) unless patterns.any? { covers_nil?(it) }
   inner = subject.inner
   return found if patterns.any? { covers_present?(it, inner) }
   # A present Boolean is true or false, so arms that take both between
@@ -764,8 +770,8 @@ def check_maybe_coverage(node, scope, mutable found)
   # the other, named.
   left_out = if inner == BooleanType.new then uncovered_booleans(patterns) else nil end
   return found if left_out in []
-  return noted(found, ["coverage", left_out.first], locate(node, scope)) if left_out.some? && left_out.length == 1
-  noted(found, ["coverage", "the present case"], locate(node, scope))
+  return noted(found, CoverageRefusal.new(missing: left_out.first), locate(node, scope)) if left_out.some? && left_out.length == 1
+  noted(found, CoverageRefusal.new(missing: "the present case"), locate(node, scope))
 end
 
 # Shape 3 — a maybe used as plain: ADR 0005's static half. At runtime a
@@ -780,7 +786,7 @@ def check_maybe_method(node, receiver, scope, found)
   return found if %w[eql? failure? nil? some? to_s].include?(node.name)
   spelling = spell_node(node.receiver)
   return found if spelling.nil?
-  noted(found, ["unhandled_maybe", spelling, receiver, node.name], locate(node, scope))
+  noted(found, UnhandledMaybeRefusal.new(name: node.name, spelling: spelling, type: receiver), locate(node, scope))
 end
 
 def check_method_call(node, scope, mutable found)
@@ -816,7 +822,7 @@ def check_node(node, scope, mutable found)
   # A parse refusal carried as a node is the first refusal (#202, #205):
   # saying it here, before any other check and before anything runs, is
   # what keeps the seed's "nothing ran" and this build's refusal the same.
-  in ErrorNode(message:) then noted(found, ["sentence", message], locate(node, scope))
+  in ErrorNode(message:) then noted(found, SentenceRefusal.new(words: message), locate(node, scope))
   in RangeNode then check_range(node, scope, found)
   in EnumCaseNode then check_construction(node, scope, found)
   in EnumCasePatternNode then check_case_pattern(node, scope, found)
@@ -930,20 +936,20 @@ def check_operands(node, scope, mutable found)
   left = synthesize(node.left, types)
   right = synthesize(node.right, types)
   if node.operator == "&&"
-    found = noted(found, ["operand", "&&", left], locate(node, scope)) if known?(left) && left != BooleanType.new
-    found = noted(found, ["operand", "&&", right], locate(node, scope)) if known?(right) && right != BooleanType.new
+    found = noted(found, OperandRefusal.new(operator: "&&", type: left), locate(node, scope)) if known?(left) && left != BooleanType.new
+    found = noted(found, OperandRefusal.new(operator: "&&", type: right), locate(node, scope)) if known?(right) && right != BooleanType.new
   end
   return found unless node.operator == "||"
   if left == BooleanType.new
-    found = noted(found, ["operand", "||", right], locate(node, scope)) if known?(right) && right != BooleanType.new
+    found = noted(found, OperandRefusal.new(operator: "||", type: right), locate(node, scope)) if known?(right) && right != BooleanType.new
     return found
   end
   return found unless known?(left)
   spelling = spell_node(node.left)
   return found if spelling.nil?
-  return noted(found, ["boolean_maybe_or", spelling], locate(node, scope)) if left == MaybeType.new(inner: BooleanType.new)
+  return noted(found, BooleanMaybeOrRefusal.new(spelling: spelling), locate(node, scope)) if left == MaybeType.new(inner: BooleanType.new)
   return found if (left in MaybeType) || left == NilType.new
-  noted(found, ["dead_or", spelling, left], locate(node, scope))
+  noted(found, DeadOrRefusal.new(spelling: spelling, type: left), locate(node, scope))
 end
 
 # Shape 4 — an operator on operands it cannot take. The legal pairs are
@@ -962,8 +968,8 @@ def check_operator(node, scope, found)
   return found if operator_takes?(node.operator, left, right)
   # `"%d" % x` is Ruby's formatting operator; here formatting is a function
   # (ADR 0067), and the refusal names it, as the seed's does.
-  return noted(found, ["string_percent"], locate(node, scope)) if node.operator == "%" && left == StringType.new
-  noted(found, ["operator", node.operator, left, right], locate(node, scope))
+  return noted(found, StringPercentRefusal.new, locate(node, scope)) if node.operator == "%" && left == StringType.new
+  noted(found, OperatorRefusal.new(left: left, operator: node.operator, right: right), locate(node, scope))
 end
 
 def check_pairs(pairs, scope, mutable found)
@@ -1002,7 +1008,7 @@ def check_path(node, scope, found)
   return found if hidden.nil?
   owner = hidden.slice(0, hidden.rindex("::"))
   return found if scope.home == owner || scope.home.start_with?(owner + "::")
-  noted(found, ["sentence", "'#{node.parts.last}' is private to #{owner}"], locate(node, scope))
+  noted(found, SentenceRefusal.new(words: "'#{node.parts.last}' is private to #{owner}"), locate(node, scope))
 end
 
 # Patterns hold sub-patterns and, in two places, expressions.
@@ -1010,7 +1016,7 @@ def check_pattern(pattern, scope, mutable found)
   case pattern
   # A refusal the pattern parser carried as a node (ADR 0080) is said here,
   # the way check_node says one carried in an expression.
-  in ErrorNode(message:) then noted(found, ["sentence", message], locate(pattern, scope))
+  in ErrorNode(message:) then noted(found, SentenceRefusal.new(words: message), locate(pattern, scope))
   in EnumCasePatternNode then check_case_pattern(pattern, scope, found)
   in BindingPatternNode(pattern: inner) then check_pattern(inner, scope, found)
   in HashPatternNode(pairs:)
@@ -1033,7 +1039,7 @@ def check_pattern(pattern, scope, mutable found)
     # nothing, silently; it refuses instead (#300) — the seed's sentence.
     named = pattern.name.split("::").last or pattern.name
     if scope.traits.any? { it.name == named }
-      found = noted(found, ["sentence", "'in #{pattern.name}' names a trait, and no value is of a trait's type, so the arm would never match — name the structs that include #{pattern.name}"], locate(pattern, scope))
+      found = noted(found, SentenceRefusal.new(words: "'in #{pattern.name}' names a trait, and no value is of a trait's type, so the arm would never match — name the structs that include #{pattern.name}"), locate(pattern, scope))
     end
     fields.each do |field|
       found = check_pattern(field.pattern, scope, found)
@@ -1056,7 +1062,7 @@ def check_private_constant_names(nodes, home, scope, mutable found)
       node.body.each do |statement|
         next unless statement in PrivateConstantNode
         statement.names.each do |name|
-          found = noted(found, ["sentence", undefined_private_constant(name, owner)], locate(statement, scope)) unless defined.include?(name)
+          found = noted(found, SentenceRefusal.new(words: undefined_private_constant(name, owner)), locate(statement, scope)) unless defined.include?(name)
         end
       end
       found = check_private_constant_names(node.body, owner, scope, found)
@@ -1064,7 +1070,7 @@ def check_private_constant_names(nodes, home, scope, mutable found)
       owner = qualified_under(home, node.name)
       defined = constants_defined_in(node.constants + node.nested)
       node.private_constants.each do |name|
-        found = noted(found, ["sentence", undefined_private_constant(name, owner)], locate(node, scope)) unless defined.include?(name)
+        found = noted(found, SentenceRefusal.new(words: undefined_private_constant(name, owner)), locate(node, scope)) unless defined.include?(name)
       end
       found = check_private_constant_names(node.nested, owner, scope, found)
     end
@@ -1116,7 +1122,7 @@ def check_range(node, scope, mutable found)
   finish = synthesize(node.finish, types)
   return found unless plain_value?(start) && plain_value?(finish)
   return found if orderable_pair_types?(start, finish)
-  noted(found, ["sentence", "bad value for range — <=> cannot order #{render_type(start)} and #{render_type(finish)}"], locate(node, scope))
+  noted(found, SentenceRefusal.new(words: "bad value for range — <=> cannot order #{render_type(start)} and #{render_type(finish)}"), locate(node, scope))
 end
 
 # ADR 0019's algorithm: range arms claim the integers, so a beginless first
@@ -1133,7 +1139,7 @@ def check_range_coverage(node, arms, scope, found)
   beginless = bounds.select { low_of(it).nil? }
   if beginless.empty?
     lowest = bounds.map { low_of(it) }.min
-    return noted(found, ["sentence", "case/in leaves ..#{lowest - 1} uncovered — add the arm, or an else"], locate(node, scope))
+    return noted(found, SentenceRefusal.new(words: "case/in leaves ..#{lowest - 1} uncovered — add the arm, or an else"), locate(node, scope))
   end
   # An arm open at both ends is the whole line, and needs no walk.
   return found unless beginless.none? { high_of(it).nil? }
@@ -1142,13 +1148,13 @@ def check_range_coverage(node, arms, scope, found)
   bounded.sort_by { low_of(it) }.each do |pair|
     low = low_of(pair)
     if low > covered_to + 1
-      return noted(found, ["sentence", "case/in leaves #{covered_to + 1}..#{low - 1} uncovered — add the arm, or an else"], locate(node, scope))
+      return noted(found, SentenceRefusal.new(words: "case/in leaves #{covered_to + 1}..#{low - 1} uncovered — add the arm, or an else"), locate(node, scope))
     end
     high = high_of(pair)
     return found if high.nil?
     covered_to = high if high > covered_to
   end
-  noted(found, ["sentence", "case/in leaves #{covered_to + 1}.. uncovered — add the arm, or an else"], locate(node, scope))
+  noted(found, SentenceRefusal.new(words: "case/in leaves #{covered_to + 1}.. uncovered — add the arm, or an else"), locate(node, scope))
 end
 
 # — one definition per name (#70, ADR 0052), and constants (#97, ADR 0053) —
@@ -1167,7 +1173,7 @@ def check_redefinitions(nodes, home, scope, mutable seen, mutable found)
       next
     end
     if (node in AssignmentNode) && home.empty? && lone_capital?(node.name)
-      found = noted(found, ["lone_capital", node.name], locate(node, scope))
+      found = noted(found, LoneCapitalRefusal.new(name: node.name), locate(node, scope))
       next
     end
     name = declared_name(node)
@@ -1178,11 +1184,11 @@ def check_redefinitions(nodes, home, scope, mutable seen, mutable found)
     # — the seed's two sentences, in the seed's order.
     if node in AssignmentNode
       if node.rebindable
-        found = noted(found, ["constant_mutable", name], locate(node, scope))
+        found = noted(found, ConstantMutableRefusal.new(name: name), locate(node, scope))
       elsif seen.any? { it[0] == qualified && it[1] == "constant" }
-        found = noted(found, ["constant_rebound", name], locate(node, scope))
+        found = noted(found, ConstantReboundRefusal.new(name: name), locate(node, scope))
       elsif seen.any? { it[0] == qualified }
-        found = noted(found, ["redefined", name], locate(node, scope))
+        found = noted(found, RedefinedRefusal.new(name: name), locate(node, scope))
       end
       seen = seen + [[qualified, "constant"]]
     else
@@ -1191,11 +1197,11 @@ def check_redefinitions(nodes, home, scope, mutable seen, mutable found)
       # file's, says which names are never taken.
       if (node in StructDefNode) && home.empty? && core_type_name?(name)
         # A program cannot reopen a core type (ADR 0093).
-        found = noted(found, ["core_type", name], locate(node, scope))
+        found = noted(found, CoreTypeRefusal.new(name: name), locate(node, scope))
       elsif (builtin_function?(name) && name != "fields") || seen.any? { it[0] == qualified && it[1] == "builtin" }
-        found = noted(found, ["builtin", name], locate(node, scope))
+        found = noted(found, BuiltinRefusal.new(name: name), locate(node, scope))
       elsif seen.any? { it[0] == qualified }
-        found = noted(found, ["redefined", name], locate(node, scope))
+        found = noted(found, RedefinedRefusal.new(name: name), locate(node, scope))
       end
       seen = seen + [[qualified, "declaration"]]
     end
@@ -1214,9 +1220,9 @@ def check_requires(nodes, inside, scope, mutable found)
     in CallNode(name:, arguments:, block:)
       if name == "require" || name == "require_relative"
         if inside
-          found = noted(found, ["sentence", "'#{name}' belongs at the top of the file — a program is its require closure, known at build (ADR 0049); move it there"], locate(node, scope))
+          found = noted(found, SentenceRefusal.new(words: "'#{name}' belongs at the top of the file — a program is its require closure, known at build (ADR 0049); move it there"), locate(node, scope))
         elsif arguments.length != 1 || !(arguments.first in StringNode)
-          found = noted(found, ["sentence", "'#{name}' takes a string literal — write #{name} \"name\" at the top of the file, so the build sees every file it links"], locate(node, scope))
+          found = noted(found, SentenceRefusal.new(words: "'#{name}' takes a string literal — write #{name} \"name\" at the top of the file, so the build sees every file it links"), locate(node, scope))
         end
       end
       found = check_requires(arguments, inside, scope, found)
@@ -1248,7 +1254,7 @@ end
 def check_reserved(methods, names, wording, scope, mutable found)
   methods.each do |method|
     next unless method in DefNode
-    found = noted(found, ["sentence", "#{method.name} #{wording}"], locate(method, scope)) if names.include?(method.name)
+    found = noted(found, SentenceRefusal.new(words: "#{method.name} #{wording}"), locate(method, scope)) if names.include?(method.name)
   end
   found
 end
@@ -1270,12 +1276,12 @@ def check_struct_method(node, receiver, scope, found)
   # Ruby's Struct lookups by a runtime name (ADR 0062): the fields are
   # names only, and `to_h` carries the dynamic case — the seed's sentence.
   if %w[dig values_at deconstruct_keys].include?(node.name)
-    return noted(found, ["sentence", "'#{node.name}' is not a #{receiver.name}'s — its fields are read by their bare names; for a name decided at runtime, write 'to_h.#{node.name}'"], locate(node, scope))
+    return noted(found, SentenceRefusal.new(words: "'#{node.name}' is not a #{receiver.name}'s — its fields are read by their bare names; for a name decided at runtime, write 'to_h.#{node.name}'"), locate(node, scope))
   end
-  return noted(found, ["retired", node.name], locate(node, scope)) unless retired_sentence(node.name).nil?
+  return noted(found, RetiredRefusal.new(name: node.name), locate(node, scope)) unless retired_sentence(node.name).nil?
   spelling = spell_node(node.receiver)
   return found if spelling.nil?
-  noted(found, ["no_method", spelling, receiver, node.name], locate(node, scope))
+  noted(found, NoMethodRefusal.new(name: node.name, spelling: spelling, type: receiver), locate(node, scope))
 end
 
 # A `together` block's lines run in order (ADR 0029), so a plain line's
@@ -1299,7 +1305,7 @@ def check_unary(node, scope, found)
   return found if node.operator == "!" && operand == BooleanType.new
   return found if (node.operator == "-" || node.operator == "+") && numeric?(operand)
   return found unless node.operator == "!" || node.operator == "-" || node.operator == "+"
-  noted(found, ["unary", node.operator, operand], locate(node, scope))
+  noted(found, UnaryRefusal.new(operand: operand, operator: node.operator), locate(node, scope))
 end
 
 # ADR 0013 §3. Two shapes need no types: everything below a bare capture,
@@ -1309,10 +1315,10 @@ def check_unreachable_arms(node, scope, mutable found)
   mutable seen_cases = []
   unguarded_arms(node).each do |branch|
     pattern = branch.pattern
-    found = noted(found, ["sentence", "this arm can never match — the capture above binds every subject"], locate(branch, scope)) if seen_capture
+    found = noted(found, SentenceRefusal.new(words: "this arm can never match — the capture above binds every subject"), locate(branch, scope)) if seen_capture
     name = whole_case_name(pattern)
     unless name.nil?
-      found = noted(found, ["sentence", "in :#{name} can never match — an arm above already matches :#{name}"], locate(branch, scope)) if seen_cases.include?(name)
+      found = noted(found, SentenceRefusal.new(words: "in :#{name} can never match — an arm above already matches :#{name}"), locate(branch, scope)) if seen_cases.include?(name)
       seen_cases << name
     end
     seen_capture = true if pattern in IdentifierNode
@@ -1335,8 +1341,8 @@ def check_visibility(node, receiver, scope, found)
   return found if entry.nil?
   kind = value_at_checked(entry, 1)
   return found if kind == "protected" && scope.inside == type_name
-  return noted(found, ["sentence", "'#{node.name}' is private to #{type_name}"], locate(node, scope)) if kind == "private"
-  noted(found, ["sentence", "'#{node.name}' is protected — only #{type_name}'s own methods may call it on another #{type_name}"], locate(node, scope))
+  return noted(found, SentenceRefusal.new(words: "'#{node.name}' is private to #{type_name}"), locate(node, scope)) if kind == "private"
+  noted(found, SentenceRefusal.new(words: "'#{node.name}' is protected — only #{type_name}'s own methods may call it on another #{type_name}"), locate(node, scope))
 end
 
 # A name the top level reads before the line that writes it (#514). A
@@ -1358,10 +1364,10 @@ def check_written_order(nodes, scope, mutable found)
       where = positions[read.name] or 0
       next if where < index
       refusal = case read.kind
-      when "made"  then structs.include?(read.name) ? ["undefined_struct", read.name] : ["undefined", read.name]
-      when "trait" then ["undefined_trait", read.name]
+      when "made"  then structs.include?(read.name) ? UndefinedStructRefusal.new(name: read.name) : UndefinedRefusal.new(name: read.name)
+      when "trait" then UndefinedTraitRefusal.new(name: read.name)
       else
-        ["undefined", read.name]
+        UndefinedRefusal.new(name: read.name)
       end
       found = noted(found, refusal, locate(read.site, scope))
     end
@@ -1665,11 +1671,11 @@ end
 def in_source_order(found)
   mutable keyed = []
   found.each_with_index do |entry, index|
-    location = type_at(entry, 1)
-    line = if location.nil? then 0 else location.first end
-    keyed << [line * 100000 + index, entry]
+    location = entry.location
+    line = if location.nil? then 0 else location.line end
+    keyed << SourceOrdered.new(found: entry, key: line * 100000 + index)
   end
-  keyed.sort_by { it.first }.map { type_at(it, 1) }
+  keyed.sort_by { it.key }.map { it.found }
 end
 
 def keyword_argument(node, label)
@@ -1714,7 +1720,7 @@ def locate(node, scope)
   line = line_of(node)
   return nil if line.nil?
   text = value_at_checked(scope.source, line - 1) or ""
-  [line, text.chomp, scope.file]
+  Location.new(file: scope.file, line: line, text: text.chomp)
 end
 
 # A bound is absent for a beginless or endless arm, and host indexing lifts
@@ -2072,9 +2078,9 @@ end
 def wanted_by(demands, missing, scope)
   scope.traits.each do |declared|
     names = def_names(declared.methods).map { "." + it }
-    return ["trait", declared.name] if same_set?(names, demands)
+    return WantedTrait.new(name: declared.name) if same_set?(names, demands)
   end
-  ["demands", missing]
+  WantedDemands.new(demands: missing)
 end
 
 # The case an arm matches *every* instance of — so a later arm naming it is
