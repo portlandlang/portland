@@ -172,6 +172,12 @@ struct NarrowedNode
   line
 end
 
+# What a parameter with no default's type is held to (ADR 0048): the
+# demands its def's body makes of it.
+struct NeedsEntry
+  demands
+end
+
 # A maybe opened for a method the native build compiles as a def (#525):
 # no source spells it. It stands where the receiver did, as the def's
 # first argument, and says which method nil is to be refused for.
@@ -1102,7 +1108,7 @@ def holds_unknown?(type)
 end
 
 # Each top-level def's parameters, as [name, entry] pairs — an entry is a
-# type where a default gives one, or ["needs", demands].
+# type where a default gives one, or a NeedsEntry.
 def infer_contracts(nodes)
   types = scan_program(nodes)
   mutable contracts = []
@@ -1514,7 +1520,7 @@ end
 def parameter_entry(parameter, body, types)
   typed = parameter_type(parameter, types)
   return typed unless typed == UnknownType.new
-  ["needs", demands_in(body, parameter.name)]
+  NeedsEntry.new(demands: demands_in(body, parameter.name))
 end
 
 def parameter_type(parameter, types)

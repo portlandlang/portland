@@ -239,8 +239,8 @@ def render_condition(construct, type, spelling)
 end
 
 def render_entry(entry)
-  return render_type(entry) unless entry in ["needs", *]
-  demands = type_at(entry, 1)
+  return render_type(entry) unless entry in NeedsEntry
+  demands = entry.demands
   return "needs nothing" if demands.empty?
   "needs " + demands.map { spelled(it) }.join(", ")
 end
