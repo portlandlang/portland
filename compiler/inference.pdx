@@ -1544,11 +1544,15 @@ def parameter_entry(parameter, body, types)
 end
 
 def parameter_type(parameter, types)
-  if (parameter in AssignmentNode) && parameter.value.some?
-    return synthesize(parameter.value, types)
+  # The default as a local, so the test that it is there proves it where
+  # it is read, natively too (#591).
+  if parameter in AssignmentNode
+    value = parameter.value
+    return synthesize(value, types) if value.some?
   end
-  if (parameter in KeywordParameterNode) && parameter.default.some?
-    return synthesize(parameter.default, types)
+  if parameter in KeywordParameterNode
+    default = parameter.default
+    return synthesize(default, types) if default.some?
   end
   UnknownType.new
 end

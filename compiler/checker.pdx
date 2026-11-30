@@ -1725,9 +1725,12 @@ def in_source_order(found)
 end
 
 def keyword_argument(node, label)
-  found = node.arguments.find { (it in KeywordArgumentNode) && it.label == label }
-  return nil if found.nil?
-  found.value
+  # Each argument tested where it is read, so the test proves it a keyword
+  # argument's, natively too (#591).
+  node.arguments.each do |argument|
+    return argument.value if (argument in KeywordArgumentNode) && argument.label == label
+  end
+  nil
 end
 
 # Fully known: no unknown at any depth. A refusal never names a type it
@@ -1806,10 +1809,11 @@ def names_bound_in(nodes)
     in AppendNode(name:) then [name]
     in MatchAssertNode(pattern:) then pattern_names(pattern)
     in MatchTestNode(pattern:) then pattern_names(pattern)
-    in CaseInNode(branches:) then branches.flat_map { pattern_names(it.pattern) }
-    in CallNode(block:) then block.nil? ? [] : block.parameters
-    in MethodCallNode(block:) then block.nil? ? [] : block.parameters
-    in SafeMethodCallNode(block:) then block.nil? ? [] : block.parameters
+    in CaseInNode(branches:) then branches.flat_map { (it in InBranchNode) ? pattern_names(it.pattern) : [] }
+    # A block that did not parse is no block, and binds nothing.
+    in CallNode(block:) then (block in BlockNode) ? block.parameters : []
+    in MethodCallNode(block:) then (block in BlockNode) ? block.parameters : []
+    in SafeMethodCallNode(block:) then (block in BlockNode) ? block.parameters : []
     else []
     end
     own + names_bound_in(children_of(node))
