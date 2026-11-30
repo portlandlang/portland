@@ -95,6 +95,14 @@ struct CheckedFile
   key
 end
 
+# One parameter of a def's contract (ADR 0048): its name, whether it is
+# handed by name, and its entry — a default's type, or a NeedsEntry.
+struct ContractParameter
+  entry
+  keyword
+  name
+end
+
 # What one file declares for the files that require it (#94): the same
 # six lists a Scope carries program-wide, without the locals — a required
 # file's locals stay unknown to its requirer on purpose (#95).
@@ -113,6 +121,42 @@ struct Declarations
   shapes
   traits
   visibilities
+end
+
+# A top-level def's positional arity, the seed's own count: parameters up
+# to the first default are required, keyword parameters stand outside it.
+struct DeclaredArity
+  name
+  required
+  total
+end
+
+# An enum's case: its labels, and the enum that owns it — membership needs
+# only the case, coverage (ADR 0035) needs the set it belongs to.
+struct DeclaredCase
+  labels
+  name
+  owner
+end
+
+# A top-level def's parameters with their contracts (ADR 0048): a
+# ContractParameter each.
+struct DeclaredContract
+  name
+  parameters
+end
+
+# A struct's instance method set (declared_shapes).
+struct DeclaredShape
+  methods
+  name
+end
+
+# A struct's private and protected methods (ADR 0076), its own and its
+# traits', as [method, kind] pairs.
+struct DeclaredVisibilities
+  marked
+  name
 end
 
 # A bare call, gathered for run mode's sharpening (ADR 0049 §4): the def
@@ -242,9 +286,9 @@ end
 def argument_methods(type, scope)
   return nil unless known?(type)
   if type in StructType
-    shape = scope.shapes.find { it[0] == type.name }
+    shape = scope.shapes.find { it.name == type.name }
     return nil if shape.nil?
-    return value_at_checked(shape, 1)
+    return shape.methods
   end
   builtin_methods(type)
 end
@@ -434,11 +478,11 @@ def calls_in_node(node, locals, globals, mutable found)
 end
 
 def cases_named(enums, name)
-  enums.select { it[0] == name }
+  enums.select { it.name == name }
 end
 
 def cases_of(enums, enum_name)
-  enums.select { value_at_checked(it, 2) == enum_name }.map { it[0] }
+  enums.select { it.owner == enum_name }.map { it.name }
 end
 
 # Shape 5 — an annotation that lies (ADR 0041 §5; the words are ADR
@@ -462,8 +506,8 @@ end
 
 def check_argument(call, argument, entry, scope, found)
   def_name = call.name
-  return found unless entry in ["needs", *]
-  demands = type_at(entry, 1)
+  return found unless entry in NeedsEntry
+  demands = entry.demands
   type = synthesize(argument, known_types(scope))
   methods = argument_methods(type, scope)
   return found if methods.nil?
@@ -479,12 +523,12 @@ end
 # positional arguments. Keyword arguments stand outside the count, as in
 # the seed; inside a struct's methods no bare call is judged (method_scope).
 def check_arity(node, scope, found)
-  arity = scope.arities.find { it[0] == node.name }
+  arity = scope.arities.find { it.name == node.name }
   return found if arity.nil?
   # A refused argument is not an argument to count (#202).
   return found if node.arguments.any? { it in ErrorNode }
-  required = value_at_checked(arity, 1)
-  total = value_at_checked(arity, 2)
+  required = arity.required
+  total = arity.total
   given = node.arguments.reject { it in KeywordArgumentNode }.length
   return found if given >= required && given <= total
   expected = if required == total then required.to_s else "#{required} to #{total}" end
@@ -642,9 +686,9 @@ end
 def check_construction(node, scope, mutable found)
   declarations = cases_named(scope.enums, node.name)
   return noted(found, SentenceRefusal.new(words: "no enum declares a case :#{node.name}"), locate(node, scope)) if declarations.empty?
-  labels = value_at_checked(declarations.first, 1)
+  labels = declarations.first.labels
   declarations.each do |declaration|
-    return noted(found, SentenceRefusal.new(words: "two enums declare :#{node.name} with different payloads — the seed cannot tell them apart"), locate(node, scope)) unless value_at_checked(declaration, 1) == labels
+    return noted(found, SentenceRefusal.new(words: "two enums declare :#{node.name} with different payloads — the seed cannot tell them apart"), locate(node, scope)) unless declaration.labels == labels
   end
   given = node.payload.map { it.label }
   unless given == labels
@@ -664,16 +708,16 @@ end
 # the method table (#88) says what a builtin answers. Each parameter is
 # paired with its argument by position, or by label for a keyword one.
 def check_contracts(node, scope, mutable found)
-  contract = scope.contracts.find { it[0] == node.name }
+  contract = scope.contracts.find { it.name == node.name }
   return found if contract.nil?
   positional = node.arguments.reject { it in KeywordArgumentNode }
   mutable position = 0
-  value_at_checked(contract, 1).each do |parameter|
-    keyword = value_at_checked(parameter, 1)
-    argument = if keyword then keyword_argument(node, parameter[0]) else positional[position] end
+  contract.parameters.each do |parameter|
+    keyword = parameter.keyword
+    argument = if keyword then keyword_argument(node, parameter.name) else positional[position] end
     position += 1 unless keyword
     next if argument.nil?
-    found = check_argument(node, argument, value_at_checked(parameter, 2), scope, found)
+    found = check_argument(node, argument, parameter.entry, scope, found)
   end
   found
 end
@@ -1265,9 +1309,9 @@ end
 # spelling, no sentence, so a computed receiver declines.
 def check_struct_method(node, receiver, scope, found)
   return found unless receiver in StructType
-  shape = scope.shapes.find { it[0] == receiver.name }
+  shape = scope.shapes.find { it.name == receiver.name }
   return found if shape.nil?
-  return found if value_at_checked(shape, 1).include?(node.name)
+  return found if shape.methods.include?(node.name)
   # Two values between brackets (ADR 0091) refuse when they run, in the
   # sentence every receiver but a match gets.
   return found if node.name == "[]"
@@ -1335,9 +1379,9 @@ def check_visibility(node, receiver, scope, found)
   return found unless receiver in StructType
   return found if node.receiver in SelfNode
   type_name = receiver.name
-  marked = scope.visibilities.find { it[0] == type_name }
+  marked = scope.visibilities.find { it.name == type_name }
   return found if marked.nil?
-  entry = value_at_checked(marked, 1).find { it[0] == node.name }
+  entry = marked.marked.find { it[0] == node.name }
   return found if entry.nil?
   kind = value_at_checked(entry, 1)
   return found if kind == "protected" && scope.inside == type_name
@@ -1431,9 +1475,7 @@ def declarations_in(node)
   in EnumDefNode
     mutable found = []
     node.cases.each do |declared|
-      # The third element is the owning enum: membership needs only the
-      # case, coverage (ADR 0035) needs the set it belongs to.
-      found << [declared.name, declared.labels, node.name]
+      found << DeclaredCase.new(labels: declared.labels, name: declared.name, owner: node.name)
     end
     found
   in ModuleDefNode(body:) then declared_cases(body)
@@ -1448,10 +1490,9 @@ def declarations_of(written)
   Declarations.new(arities: declared_arities(nodes), builtins: [], constants: declared_constants(nodes, ""), contracts: declared_contracts(nodes), enums: declared_cases(nodes), globals: declared_globals(nodes), private_constants: declared_private_constants(nodes, ""), shapes: declared_shapes(nodes), traits: trait_declarations_in(nodes), visibilities: declared_visibilities(nodes))
 end
 
-# Every top-level def's positional arity, as [name, required, total] —
-# the seed's own count: parameters up to the first default are required,
-# keyword parameters stand outside the count. A name defined twice is
-# left out (a second def silently wins at runtime, #70's open question).
+# Every top-level def's positional arity, a DeclaredArity each. A name
+# defined twice is left out (a second def silently wins at runtime, #70's
+# open question).
 def declared_arities(nodes)
   defs = nodes.select { it in DefNode }
   mutable arities = []
@@ -1459,12 +1500,12 @@ def declared_arities(nodes)
     next if defs.select { it.name == node.name }.length > 1
     positional = node.parameters.reject { it in KeywordParameterNode }
     required = positional.select { required_parameter?(it) }.length
-    arities << [node.name, required, positional.length]
+    arities << DeclaredArity.new(name: node.name, required: required, total: positional.length)
   end
   arities
 end
 
-# Every enum declaration in the program, as [name, labels] pairs — all of
+# Every enum declaration in the program, a DeclaredCase each — all of
 # them, not just the textually-earlier ones: a build reads the whole file
 # before judging any line of it.
 def declared_cases(nodes)
@@ -1487,18 +1528,17 @@ def declared_constants(nodes, home)
   names
 end
 
-# Every top-level def's parameters with their contracts (ADR 0048), as
-# [name, parameters] where each parameter is [name, keyword?, entry] and
-# an entry is a default's type or ["needs", demands]. A name defined twice
-# is left out, as for arities.
+# Every top-level def's parameters with their contracts (ADR 0048), a
+# DeclaredContract each. A name defined twice is left out, as for
+# arities.
 def declared_contracts(nodes)
   defs = nodes.select { it in DefNode }
   types = scan_program(nodes)
   mutable contracts = []
   defs.each do |node|
     next if defs.select { it.name == node.name }.length > 1
-    parameters = node.parameters.map { [it.name, (it in KeywordParameterNode), parameter_entry(it, node.body, types)] }
-    contracts << [node.name, parameters]
+    parameters = node.parameters.map { ContractParameter.new(entry: parameter_entry(it, node.body, types), keyword: (it in KeywordParameterNode), name: it.name) }
+    contracts << DeclaredContract.new(name: node.name, parameters: parameters)
   end
   contracts
 end
@@ -1561,7 +1601,7 @@ def declared_private_constants(nodes, home)
   names
 end
 
-# Every struct's instance method set, as [name, methods] pairs: its
+# Every struct's instance method set, a DeclaredShape each: its
 # fields, its defs (alias clones included, since they arrive as defs), the
 # defs of each trait it includes, the five every struct answers, and
 # Ruby's Struct views and walks (#114). A
@@ -1577,13 +1617,13 @@ def declared_shapes(nodes)
     name = declaration.name
     next if structs.select { it.name == name }.length > 1
     methods = shape_methods(declaration, traits)
-    shapes << [name, methods] unless methods.nil?
+    shapes << DeclaredShape.new(methods: methods, name: name) unless methods.nil?
   end
   shapes
 end
 
 # Each struct's private and protected methods (ADR 0076), its own and its
-# traits', as [name, [[method, kind], ...]] — read by check_visibility.
+# traits', a DeclaredVisibilities each — read by check_visibility.
 def declared_visibilities(nodes)
   traits = trait_declarations_in(nodes)
   mutable table = []
@@ -1593,7 +1633,7 @@ def declared_visibilities(nodes)
       matching = traits.select { it.name == trait_name }
       marked += matching.first.visibilities if matching.length == 1
     end
-    table << [declaration.name, marked] unless marked.empty?
+    table << DeclaredVisibilities.new(marked: marked, name: declaration.name) unless marked.empty?
   end
   table
 end
@@ -1623,9 +1663,9 @@ end
 def empty_declarations = Declarations.new(arities: [], builtins: [], constants: [], contracts: [], enums: [], globals: no_bindings, private_constants: [], shapes: [], traits: [], visibilities: [])
 
 def enum_owning(enums, case_name)
-  found = enums.find { it[0] == case_name }
+  found = enums.find { it.name == case_name }
   return nil if found.nil?
-  value_at_checked(found, 2)
+  found.owner
 end
 
 # The names a nested body rebinds are unknown wherever that body may have
@@ -1658,8 +1698,7 @@ end
 # `check_redefinitions`: every global, with the constants among them marked.
 def imported_names(imports)
   # The newest binding first, as the list the globals were held in read.
-  bindings_hash(imports.globals).to_a.reverse.map do |global|
-    name = global.first
+  bindings_hash(imports.globals).keys.reverse.map do |name|
     kind = if imports.builtins.include?(name) then "builtin" elsif imports.constants.include?(name) then "constant" else "declaration" end
     [name, kind]
   end
@@ -1960,10 +1999,10 @@ end
 # question the call-site check asks (check_argument), asked ahead of it.
 # A type whose method set is not stated whole cannot fail here.
 def satisfies?(type, contract, declarations)
-  return true unless contract in ["needs", *]
+  return true unless contract in NeedsEntry
   methods = argument_methods(type, declarations)
   return true if methods.nil?
-  type_at(contract, 1).all? { answers_demand?(type, methods, it) }
+  contract.demands.all? { answers_demand?(type, methods, it) }
 end
 
 # The types a set's algebra takes on the right (ADR 0082): a set, an array,
