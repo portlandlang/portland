@@ -1376,16 +1376,19 @@ def native_block_answer(node, arguments, types)
   # A def that never reads what its block answers is handed one that
   # answers nothing (#671), so a `next` in it builds.
   return NOTHING if binding_type(types, unread_block_key(node.name)).some?
+  # A block that did not parse answers nothing (#591).
+  block = node.block
+  return NOTHING unless block in BlockNode
   yielded = yielded_types(types, yields_key(node.name, arguments))
   mutable inner = types
   mutable index = 0
-  node.block.parameters.each do |parameter|
+  block.parameters.each do |parameter|
     type = yielded.nil? ? nil : type_at(yielded, index)
     inner = with_bound(inner, parameter, (type or UnknownType.new))
     index += 1
   end
-  return NOTHING if native_nothing?(node.block.body, inner)
-  found = synthesize_body(node.block.body, inner)
+  return NOTHING if native_nothing?(block.body, inner)
+  found = synthesize_body(block.body, inner)
   return NOTHING if found == NilType.new || holds_unknown?(found)
   found
 end
@@ -1500,8 +1503,7 @@ def no_proof = [no_bindings, no_bindings]
 def node_breaks?(node)
   return true if node in BreakNode
   return false if node in WhileNode
-  handing = (node in CallNode) || (node in MethodCallNode) || (node in SafeMethodCallNode)
-  block_breaks?(handing ? children_of(node.with(block: nil)) : children_of(node))
+  block_breaks?(unblocked_children(node))
 end
 
 # The four floors of the tower (ADR 0085).
@@ -2083,11 +2085,13 @@ def synthesize_array(node, types)
   # Read as the native build runs it, a literal of more than one struct
   # is an array of one of several structs (#572).
   if native_reading?(types)
+    # Two that make nothing together leave it unknown, which joins with
+    # nothing after, so the name always holds a type (#591).
     mutable joined = first
     node.elements.each do |element|
-      joined = joined.nil? ? nil : joined_plain(joined, opened_natively(synthesize(element, types), types))
+      joined = (joined_plain(joined, opened_natively(synthesize(element, types), types)) or UnknownType.new)
     end
-    return ArrayType.new(element: joined) if joined.some?
+    return ArrayType.new(element: joined) unless joined == UnknownType.new
   end
   ArrayType.new(element: UnknownType.new)
 end
@@ -2162,14 +2166,17 @@ def synthesize_block_call(node, receiver, types)
   # A block method's answer is a builtin's; on any other receiver it is
   # whatever that receiver's own method says, which is unknown here.
   return UnknownType.new if builtin_methods(receiver).nil?
+  # A block that did not parse says nothing of the call (#591).
+  block = node.block
+  return UnknownType.new unless block in BlockNode
   mutable inner = types
   argument_types = node.arguments.map { synthesize(it, types) }
-  node.block.parameters.each_with_index do |parameter, index|
+  block.parameters.each_with_index do |parameter, index|
     inner = with_bound(inner, parameter, block_parameter_type(receiver, index, node.name, argument_types))
   end
   # A block body may run many times or never — like a loop's, it is read
   # with the names it rebinds already forgotten.
-  body = synthesize_body(node.block.body, forget_types(inner, assigned_names_in_body(node.block.body)))
+  body = synthesize_body(block.body, forget_types(inner, assigned_names_in_body(block.body)))
   case node.name
   when "map", "collect" then ArrayType.new(element: body)
   when "find", "detect", "rfind", "min_by", "max_by"
@@ -2690,6 +2697,16 @@ end
 # An array nothing goes into (#637): what a def answers whose every way
 # out is the empty array, where no other combination of it says what it
 # holds. It is empty wherever it is read.
+# A node's direct children, short of a block handed to a call, whose body
+# is the block's own. Each kind of call is tested by itself, so the test
+# proves it where its fields are read (#591).
+def unblocked_children(node)
+  return node.arguments if node in CallNode
+  return [node.receiver] + node.arguments if node in MethodCallNode
+  return [node.receiver] + node.arguments if node in SafeMethodCallNode
+  children_of(node)
+end
+
 def unfilled_array = ArrayType.new(element: NOTHING)
 
 def universal_answer(name)

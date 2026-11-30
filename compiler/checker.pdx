@@ -338,9 +338,12 @@ end
 # its key then value, a range integers, anything else unknown.
 def block_scope(node, receiver, scope)
   mutable bound = scope
+  # A block that did not parse binds nothing (#591).
+  block = node.block
+  return bound unless block in BlockNode
   argument_types = node.arguments.map { synthesize(it, known_types(scope)) }
-  node.block.parameters.each_with_index do |parameter, index|
-    bound_type = block_parameter_type(receiver, index, node.name, argument_types, parameter_count: node.block.parameters.length)
+  block.parameters.each_with_index do |parameter, index|
+    bound_type = block_parameter_type(receiver, index, node.name, argument_types, parameter_count: block.parameters.length)
     bound = bind_local(bound, parameter, bound_type)
   end
   bound
