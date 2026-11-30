@@ -1977,10 +1977,10 @@ fn spread_for_block(parameters: &[String], arguments: Vec<Value>) -> Vec<Value> 
     elements.iter().take(parameters.len()).cloned().collect()
 }
 
-/// What `strip`, `lstrip`, and `rstrip` take off an end: whitespace, and
-/// NUL, which Ruby counts with it.
+/// What `strip`, `lstrip`, and `rstrip` take off an end: Ruby's rule, one
+/// copy with the runtime's (#581).
 fn strippable(character: char) -> bool {
-    character.is_whitespace() || character == '\0'
+    portland_ruby_rules::strippable(character)
 }
 
 /// A trait named where a pattern goes (#300): no value is of a trait's

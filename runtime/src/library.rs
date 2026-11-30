@@ -339,12 +339,17 @@ pub unsafe extern "C" fn portland_string_start_with(
 /// `text` points at a live String, whose bytes are UTF-8.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn portland_string_strip(text: *const StringBlock) -> *mut StringBlock {
-    unsafe {
-        string_of(
-            text_of(text)
-                .trim_matches(|character: char| character.is_whitespace() || character == '\0'),
-        )
-    }
+    unsafe { string_of(text_of(text).trim_matches(portland_ruby_rules::strippable)) }
+}
+
+/// `text.lstrip`: without the whitespace and the NULs at its start, by
+/// Ruby's rule (#581).
+///
+/// # Safety
+/// `text` points at a live String, whose bytes are UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn portland_string_lstrip(text: *const StringBlock) -> *mut StringBlock {
+    unsafe { string_of(text_of(text).trim_start_matches(portland_ruby_rules::strippable)) }
 }
 
 /// `text.upcase`.
