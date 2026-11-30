@@ -1503,8 +1503,7 @@ def no_proof = [no_bindings, no_bindings]
 def node_breaks?(node)
   return true if node in BreakNode
   return false if node in WhileNode
-  handing = (node in CallNode) || (node in MethodCallNode) || (node in SafeMethodCallNode)
-  block_breaks?(handing ? children_of(node.with(block: nil)) : children_of(node))
+  block_breaks?(unblocked_children(node))
 end
 
 # The four floors of the tower (ADR 0085).
@@ -2696,6 +2695,16 @@ end
 # An array nothing goes into (#637): what a def answers whose every way
 # out is the empty array, where no other combination of it says what it
 # holds. It is empty wherever it is read.
+# A node's direct children, short of a block handed to a call, whose body
+# is the block's own. Each kind of call is tested by itself, so the test
+# proves it where its fields are read (#591).
+def unblocked_children(node)
+  return node.arguments if node in CallNode
+  return [node.receiver] + node.arguments if node in MethodCallNode
+  return [node.receiver] + node.arguments if node in SafeMethodCallNode
+  children_of(node)
+end
+
 def unfilled_array = ArrayType.new(element: NOTHING)
 
 def universal_answer(name)
