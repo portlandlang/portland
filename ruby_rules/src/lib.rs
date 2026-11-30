@@ -87,6 +87,12 @@ pub fn lines(text: &str) -> Vec<&str> {
     text.split_inclusive('\n').collect()
 }
 
+/// What `strip`, `lstrip`, and `rstrip` take off a String's ends, by
+/// Ruby's rule: whitespace, and NUL with it (#344).
+pub fn strippable(character: char) -> bool {
+    character.is_whitespace() || character == '\0'
+}
+
 /// `String#to_i` by Ruby's rule (ADR 0061), which never fails: leading
 /// whitespace, one sign, the prefix of the base asked for — any of them,
 /// or a bare `0` for octal, when the base is 0 — then digits of the base

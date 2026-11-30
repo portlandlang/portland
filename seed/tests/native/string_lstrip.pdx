@@ -1,0 +1,5 @@
+# `lstrip` of a String (#560): without the whitespace at its start, by
+# the rule the seed strips with (#581).
+p("  two words  ".lstrip)
+p("\t\nkept".lstrip)
+p("".lstrip)

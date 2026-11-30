@@ -114,6 +114,7 @@ NATIVE_LIBRARY = [
   LibraryRow.new(receiver: StringType.new, name: "include?", taking: [StringType.new], answer: BooleanType.new, symbol: "portland_string_include"),
   LibraryRow.new(receiver: StringType.new, name: "index", taking: [StringType.new], answer: MaybeType.new(inner: IntegerType.new), symbol: "portland_string_index"),
   LibraryRow.new(receiver: StringType.new, name: "lines", taking: [], answer: ArrayType.new(element: StringType.new), symbol: "portland_string_lines"),
+  LibraryRow.new(receiver: StringType.new, name: "lstrip", taking: [], answer: StringType.new, symbol: "portland_string_lstrip"),
   LibraryRow.new(receiver: StringType.new, name: "rjust", taking: [IntegerType.new, StringType.new], answer: StringType.new, symbol: "portland_string_rjust"),
   LibraryRow.new(receiver: StringType.new, name: "slice", taking: [IntegerType.new, IntegerType.new], answer: StringType.new, symbol: "portland_string_slice"),
   LibraryRow.new(receiver: StringType.new, name: "split", taking: [StringType.new], answer: ArrayType.new(element: StringType.new), symbol: "portland_string_split"),
