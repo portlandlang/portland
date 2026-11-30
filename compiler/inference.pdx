@@ -2085,11 +2085,13 @@ def synthesize_array(node, types)
   # Read as the native build runs it, a literal of more than one struct
   # is an array of one of several structs (#572).
   if native_reading?(types)
+    # Two that make nothing together leave it unknown, which joins with
+    # nothing after, so the name always holds a type (#591).
     mutable joined = first
     node.elements.each do |element|
-      joined = joined.nil? ? nil : joined_plain(joined, opened_natively(synthesize(element, types), types))
+      joined = (joined_plain(joined, opened_natively(synthesize(element, types), types)) or UnknownType.new)
     end
-    return ArrayType.new(element: joined) if joined.some?
+    return ArrayType.new(element: joined) unless joined == UnknownType.new
   end
   ArrayType.new(element: UnknownType.new)
 end
