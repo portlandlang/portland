@@ -1,0 +1,23 @@
+# A guard whose test settles so that it always leaves ends the body
+# there (#675): what is written below it, which reads fields the
+# combination's structs have none of, is never built.
+struct Pair
+  key
+  value
+end
+
+struct Single
+  amount
+end
+
+def joined(first, second)
+  if (first in Pair) && (second in Pair)
+    return first.key + second.key
+  end
+  return "mixed" unless (first in Single) && (second in Single)
+  "#{first.amount + second.amount}"
+end
+
+p(joined(Pair.new(key: "a", value: 1), Pair.new(key: "b", value: 2)))
+p(joined(Single.new(amount: 1), Single.new(amount: 2)))
+p(joined(Single.new(amount: 1), Pair.new(key: "b", value: 2)))
