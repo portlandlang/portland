@@ -1,0 +1,19 @@
+# A maybe of one struct, with another struct standing in where it is not
+# there (#591): the whole is one of several.
+struct Cat
+  name
+end
+
+struct Dog
+  name
+end
+
+def choose(cats, pet) = cats.first || pet
+
+def named(pet)
+  return "cat #{pet.name}" if pet in Cat
+  "dog #{pet.name}"
+end
+
+p(named(choose([], Dog.new(name: "rex"))))
+p(named(choose([Cat.new(name: "tom")], Dog.new(name: "rex"))))

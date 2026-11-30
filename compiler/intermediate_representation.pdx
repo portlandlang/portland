@@ -1325,6 +1325,10 @@ def lower_value(node, bindings, context)
       fits = fallback.type == first.type || fallback.type == first.type.inner
       # One struct standing in for one of several is one of them (#572).
       return IntermediateDefault.new(type: first.type.inner, value: first, fallback: fallback) if !fits && held_as?(fallback.type, first.type.inner)
+      # And a maybe of one struct with another, or with one of several,
+      # standing in is one of several (#591): a struct is a pointer either
+      # way, so each side is held as it is.
+      return IntermediateDefault.new(type: ANY_STRUCT, value: first, fallback: fallback) if !fits && (first.type.inner in StructType) && (fallback.type in StructType)
       refuse_native("'||' between #{with_article(first.type)} and #{with_article(fallback.type)}", node) unless fits
       return IntermediateDefault.new(type: fallback.type, value: first, fallback: fallback)
     end
