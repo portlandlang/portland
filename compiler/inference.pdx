@@ -282,9 +282,9 @@ def any_method_key(name) = "//#{name}"
 # so the false stand-in is never reached, and the `if` always holds a
 # condition (#591).
 def any_test(tests, line)
-  mutable condition = (tests.first or boolean_node("false", line: line))
-  tests.drop(1).each do |test|
-    condition = logical_node("||", condition, test, line: line)
+  mutable condition = boolean_node("false", line: line)
+  tests.each_with_index do |test, index|
+    condition = index == 0 ? test : logical_node("||", condition, test, line: line)
   end
   condition
 end
