@@ -1,0 +1,31 @@
+# An arm whose pattern is one struct or another, each named alone, is read
+# as the test of each (#651): the case is then read arm by arm, so a def
+# that calls itself in one arm is answered from the others.
+struct Empty
+end
+
+struct Leaf
+  value
+end
+
+struct Pair
+  left
+  right
+end
+
+struct Skip
+end
+
+def gather(node, found)
+  case node
+  in Empty | Skip then found
+  in Leaf then found + [node.value]
+  in Pair then gather(node.right, gather(node.left, found))
+  end
+end
+
+mutable all = []
+[Leaf.new(value: 1), Empty.new, Pair.new(left: Leaf.new(value: 2), right: Skip.new)].each do |node|
+  all = gather(node, all)
+end
+p(all)
