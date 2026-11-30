@@ -5,9 +5,12 @@
 #
 # Usage: pdx compiler/pin.pdx some_file.pdx
 
+require_relative "native_core"
 require_relative "pinning"
 require_relative "program"
 
 path = System.arguments.first or panic "pin.pdx: needs a file to pin"
 System.read_file(path) or panic "pin.pdx: cannot read #{path}"
-render_pinned(pin_program(program_nodes(path), core: core_nodes)).each { puts it }
+# Pinned with what the build pins with (#665): the core, and the methods
+# the native build writes for itself.
+render_pinned(pin_program(program_nodes(path), core: core_nodes + native_core_nodes)).each { puts it }

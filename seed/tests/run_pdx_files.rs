@@ -1666,6 +1666,29 @@ fn portland_pin_reads_a_block_with_the_def_it_is_handed_to() {
     );
 }
 
+/// The dump pins with what the build pins with (#665): the core, and the
+/// methods the native build writes for itself, as `Array#flat_map`.
+#[test]
+fn portland_pin_pins_with_the_native_core() {
+    let sample = std::env::temp_dir().join("pinning_native_core_sample.pdx");
+    std::fs::write(
+        &sample,
+        "def doubled(words) = words.flat_map { [it, it] }\n\nputs doubled([\"a\"]).length\n",
+    )
+    .unwrap();
+    let driver = format!("{}/../compiler/pin.pdx", env!("CARGO_MANIFEST_DIR"));
+    let output = Command::new(env!("CARGO_BIN_EXE_pdx"))
+        .arg(&driver)
+        .arg(&sample)
+        .output()
+        .expect("failed to run pdx");
+    assert!(output.status.success(), "pin.pdx should run");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "def doubled(words: [String]) # -> [String]\ndef Array#flat_map(self: [String]) { |String| -> [String] } # -> [String]\n"
+    );
+}
+
 /// `intermediate.pdx` — the native build's intermediate representation
 /// (#446): a program inside the slice, each function with its typed
 /// parameters and locals, each statement on a line, each value an
