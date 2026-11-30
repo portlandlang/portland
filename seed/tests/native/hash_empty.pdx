@@ -1,0 +1,4 @@
+# `empty?` of a Hash (#560): whether it holds no pair.
+counts = {"a" => 1}
+p(counts.empty?)
+p(counts.reject { |key, value| value > 0 }.empty?)
