@@ -88,6 +88,13 @@ require_relative "core"
 require_relative "paths"
 require_relative "refusals"
 
+# A file of the closure's memo (#94): what it exports, its own
+# declarations and its imports', or nil while it is in progress.
+struct CheckedFile
+  declarations
+  key
+end
+
 # What one file declares for the files that require it (#94): the same
 # six lists a Scope carries program-wide, without the locals — a required
 # file's locals stay unknown to its requirer on purpose (#95).
@@ -106,6 +113,13 @@ struct Declarations
   shapes
   traits
   visibilities
+end
+
+# A closure resolved (#94): the memo, and the files to check, children
+# before parents.
+struct Resolution
+  checked
+  files
 end
 
 # One file of a resolved closure (#94): what to check it with.
@@ -556,8 +570,7 @@ end
 
 # Check the closure of `path`. `checked` is the memo of files already
 # checked in this process — the spec harness checks a hundred specs that
-# share one helper — as [key, declarations] pairs, `nil` while a file is
-# in progress; the updated memo comes back.
+# share one helper — as a CheckedFile each; the updated memo comes back.
 def check_closure(path, checked, load_path, core: nil)
   check_closure_with(path, checked, false, load_path, core)
 end
@@ -567,8 +580,8 @@ end
 # here otherwise.
 def check_closure_with(path, mutable checked, sharpen, load_path, core)
   resolution = resolve_closure(path, checked, [], false, load_path)
-  checked = value_at_checked(resolution, 0)
-  files = value_at_checked(resolution, 1)
+  checked = resolution.checked
+  files = resolution.files
   entry = files.last
   sharpened = if sharpen && entry.some? then sharpen_parameters(entry, files) else [] end
   # The core is loaded ahead of every program (ADR 0093), so what it
@@ -1883,31 +1896,31 @@ end
 # Resolve a closure into the files to check, children before parents, and
 # what each is checked with. `checked` is the memo of files already
 # checked in this process — the spec harness checks a hundred specs that
-# share one helper — as [key, exports] pairs, `nil` while a file is in
-# progress. Answers [checked, files]. `required` says whether some file
+# share one helper — as a CheckedFile each. Answers a Resolution.
+# `required` says whether some file
 # requires this one — then the program spans more than one file and a
 # refusal here names its file (ADR 0049 §5); an entry names its file only
 # when it requires something itself.
 def resolve_closure(path, mutable checked, mutable files, required, load_path)
   key = canonical_path(path)
-  return [checked, files] if checked.any? { it[0] == key }
+  return Resolution.new(checked: checked, files: files) if checked.any? { it.key == key }
   source = System.read_file(path) or panic "check: cannot read #{path}"
   nodes = parse_program(lex(source))
-  checked = [[key, nil]] + checked
+  checked = [CheckedFile.new(declarations: nil, key: key)] + checked
   requires = required_files(nodes, path, load_path)
   mutable imports = empty_declarations
   requires.each do |name|
     resolution = resolve_closure(name, checked, files, true, load_path)
-    checked = value_at_checked(resolution, 0)
-    files = value_at_checked(resolution, 1)
-    found = checked.find { it[0] == canonical_path(name) }
-    declared = if found.nil? then nil else value_at_checked(found, 1) end
+    checked = resolution.checked
+    files = resolution.files
+    found = checked.find { it.key == canonical_path(name) }
+    declared = if found.nil? then nil else found.declarations end
     imports = merge_declarations(imports, declared) unless declared.nil?
   end
   named = if required || !requires.empty? then path else nil end
   files << Resolved.new(imports: imports, named: named, nodes: nodes, path: path, source: source)
   exported = merge_declarations(declarations_of(nodes), imports)
-  [[[key, exported]] + checked.reject { it[0] == key }, files]
+  Resolution.new(checked: [CheckedFile.new(declarations: exported, key: key)] + checked.reject { it.key == key }, files: files)
 end
 
 def same_set?(left, right)
