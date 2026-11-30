@@ -1,0 +1,41 @@
+# A name holding the empty array keeps it when rebound to a def's own
+# answer, not yet known, so the append below names its element type
+# (#662).
+struct Leaf
+  name
+end
+
+struct Pair
+  left
+  rest
+end
+
+def demand_of(node)
+  return nil unless node in Leaf
+  "." + node.name
+end
+
+def add_demands(node, mutable found)
+  return found if node.nil?
+  if node in Pair
+    found = add_demands(node.left, found)
+    node.rest.each do |statement|
+      found = add_demands(statement, found)
+    end
+    return found
+  end
+  demand = demand_of(node)
+  found << demand unless demand.nil? || found.include?(demand)
+  found
+end
+
+def demands_in(nodes)
+  mutable found = []
+  nodes.each do |node|
+    found = add_demands(node, found)
+  end
+  found
+end
+
+inner = Pair.new(left: Leaf.new(name: "c"), rest: [])
+p(demands_in([Pair.new(left: inner, rest: [Leaf.new(name: "b")]), Leaf.new(name: "a"), Pair.new(left: nil, rest: [])]))
