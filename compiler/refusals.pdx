@@ -43,6 +43,20 @@
 require_relative "core"
 require_relative "inference"
 
+# A refusal noted, and where it points, or nil where it points nowhere.
+struct Found
+  location
+  refusal
+end
+
+# Where a refusal points (#89): the line's number, the line as written,
+# and the file, or nil where the program is one file (#94).
+struct Location
+  file
+  line
+  text
+end
+
 # `a Token`, `an Integer`, `a [Integer]` — the article follows the
 # rendering's first letter, so no wording ever hard-codes one.
 def a_type(type)
@@ -60,7 +74,7 @@ end
 
 # A refusal noted for the report: the checker's walk threads a list of
 # these and refuses once at the end (the ruling of 2026-09-24).
-def noted(found, refusal, location) = found + [[refusal, location]]
+def noted(found, refusal, location) = found + [Found.new(location: location, refusal: refusal)]
 
 # `expected` is the seed's own count spelling — `1`, or `1 to 2` — and
 # only a lone 1 is singular.
@@ -70,8 +84,8 @@ def plural(noun, expected)
 end
 
 def render_block(entry)
-  words = render_refusal(entry.first)
-  location = type_at(entry, 1)
+  words = render_refusal(entry.refusal)
+  location = entry.location
   return words if location.nil?
   words + "\n" + render_location(location)
 end
@@ -97,9 +111,9 @@ end
 # the sentence — and the file before the number where a program spans
 # more than one (#94). One function, so the shape is one edit.
 def render_location(location)
-  line = location.first
-  text = type_at(location, 1) or ""
-  file = type_at(location, 2)
+  line = location.line
+  text = location.text
+  file = location.file
   return "  #{line} | #{text.lstrip}" if file.nil?
   "  #{file}:#{line} | #{text.lstrip}"
 end

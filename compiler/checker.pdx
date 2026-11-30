@@ -182,6 +182,12 @@ struct SharpenedParameter
   type
 end
 
+# A refusal found, keyed by where the source has it (in_source_order).
+struct SourceOrdered
+  found
+  key
+end
+
 # A name the top level reads when a line of it runs (#514): read as a name
 # (`name`), as a struct being made (`made`), or as a trait a struct
 # includes (`trait`), and the node at the top level whose line reads it.
@@ -1665,11 +1671,11 @@ end
 def in_source_order(found)
   mutable keyed = []
   found.each_with_index do |entry, index|
-    location = type_at(entry, 1)
-    line = if location.nil? then 0 else location.first end
-    keyed << [line * 100000 + index, entry]
+    location = entry.location
+    line = if location.nil? then 0 else location.line end
+    keyed << SourceOrdered.new(found: entry, key: line * 100000 + index)
   end
-  keyed.sort_by { it.first }.map { type_at(it, 1) }
+  keyed.sort_by { it.key }.map { it.found }
 end
 
 def keyword_argument(node, label)
@@ -1714,7 +1720,7 @@ def locate(node, scope)
   line = line_of(node)
   return nil if line.nil?
   text = value_at_checked(scope.source, line - 1) or ""
-  [line, text.chomp, scope.file]
+  Location.new(file: scope.file, line: line, text: text.chomp)
 end
 
 # A bound is absent for a beginless or endless arm, and host indexing lifts

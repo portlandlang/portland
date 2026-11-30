@@ -6474,8 +6474,8 @@ fn portland_refusals_render_the_house_voice() {
              puts render_refusal([\"contract\", \"token\", StructType.new(name: \"Token\"), \"greet\", [\"demands\", [\".upcase\", \"+\"]]])\n\
              puts render_refusal([\"contract\", \"box\", StructType.new(name: \"Box\"), \"show\", [\"trait\", \"Describable\"]])\n\
              puts render_refusal([\"alias\", \"to_int\", \"to_i\"])\n\
-             puts render_location([12, \"puts name.knd\"])\n\
-             puts render_report([[[\"coverage\", \"nil\"], [3, \"case top\", nil]], [[\"arity\", \"greet\", \"1\", 0], nil]])\n\
+             puts render_location(Location.new(file: nil, line: 12, text: \"puts name.knd\"))\n\
+             puts render_report([Found.new(location: Location.new(file: nil, line: 3, text: \"case top\"), refusal: [\"coverage\", \"nil\"]), Found.new(location: nil, refusal: [\"arity\", \"greet\", \"1\", 0])])\n\
              puts render_refusal([\"undefined\", \"SOME_SIGNIFICANT_NUMBER\"])\n\
              nodes = parse_program(lex(\"users.first.name\\nitems[0]\\nx&.y\\n\\\"hi\\\"\\ngreet(1)\\n\"))\n\
              nodes.each do |node|\n\
