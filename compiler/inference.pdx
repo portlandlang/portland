@@ -261,8 +261,9 @@ def annotation_for(source, name)
   lines = source.lines
   mutable found = nil
   lines.each_with_index do |line, index|
-    next unless def_line_for?(line, name)
-    found = signature_end_line(lines, index)
+    # Without a `next`, which the native build cannot yet take in a block
+    # that ends in a value (#671).
+    found = signature_end_line(lines, index) if def_line_for?(line, name)
   end
   return nil if found.nil?
   marker = found.index("# -> ")
