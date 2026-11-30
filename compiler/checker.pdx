@@ -1802,7 +1802,7 @@ def names_bound_in(nodes)
     in AppendNode(name:) then [name]
     in MatchAssertNode(pattern:) then pattern_names(pattern)
     in MatchTestNode(pattern:) then pattern_names(pattern)
-    in CaseInNode(branches:) then branches.flat_map { pattern_names(it.pattern) }
+    in CaseInNode(branches:) then branches.flat_map { (it in InBranchNode) ? pattern_names(it.pattern) : [] }
     # A block that did not parse is no block, and binds nothing.
     in CallNode(block:) then (block in BlockNode) ? block.parameters : []
     in MethodCallNode(block:) then (block in BlockNode) ? block.parameters : []
