@@ -1190,6 +1190,26 @@ def joined_with_maybe(first, second)
   UnknownType.new
 end
 
+# What `select`, `filter`, or `find_all` answers, read as the native build
+# runs it, where its block only tests its element against one struct's
+# name (#658): an array of that struct, as an `in` test proves the struct
+# in an `if` (#607). A struct is a pointer either way, so only what the
+# elements are read as changes. Nil for any other call.
+def kept_array(node, receiver)
+  return nil unless %w[select filter find_all].include?(node.name)
+  return nil unless (receiver in ArrayType) && (receiver.element in StructType)
+  block = node.block
+  return nil unless block in BlockNode
+  return nil unless block.parameters.length == 1 && block.body.length == 1
+  test = block.body.first
+  return nil unless test in MatchTestNode
+  subject = test.subject
+  pattern = test.pattern
+  return nil unless (subject in IdentifierNode) && subject.name == block.parameters.first
+  return nil unless (pattern in StructPatternNode) && pattern.fields.empty?
+  ArrayType.new(element: StructType.new(name: pattern.name))
+end
+
 # The word a type's kind goes by (#593), as a builtin type's sentences
 # name it: `string` for a String, `array` for any array. Its capitalized
 # form is the type's name for a value the seed names by its class.
@@ -2219,7 +2239,7 @@ def synthesize_call(node, types)
   # under the native reading (#525), and answers as a call of it does.
   if native_reading?(types)
     called = native_method_call(node, receiver, types)
-    return native_call_answer(called, types) if called.some?
+    return (kept_array(node, receiver) or native_call_answer(called, types)) if called.some?
     # Asked of one of several structs, a method is each struct's own
     # (#572), and answers what those make together. One whose answer is
     # not known is read past, as a def that calls itself is.
