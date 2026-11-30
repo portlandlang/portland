@@ -1,0 +1,18 @@
+# An empty array joined with what its def answers itself is still the
+# empty array, so the append below names its element type (#655).
+struct Box
+  children
+  name
+end
+
+def collect(boxes, home)
+  mutable names = []
+  boxes.each do |box|
+    names += collect(box.children, home + box.name + "::") unless box.children.empty?
+    names << home + box.name
+  end
+  names
+end
+
+leaf = Box.new(children: [], name: "Leaf")
+p(collect([Box.new(children: [leaf], name: "Outer"), leaf], ""))
