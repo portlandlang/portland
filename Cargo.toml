@@ -15,8 +15,11 @@ portland-ruby-rules = { path = "ruby_rules" }
 # the same way.
 portland-source-form = { path = "source_form" }
 # The Unicode floor for ADR 0038, shared so that a String is equal to
-# another on the seed exactly when it is in a native binary.
-unicode-normalization = "0.1.26"
+# another on the seed exactly when it is in a native binary. Each carries
+# the Unicode version named in `.unicode-version`, the reference Ruby's
+# (#456): the normalizer is held to the last release on it, 0.1.25, since
+# 0.1.26 moved to Unicode 18.0.0 and changed nothing else of its code.
+unicode-normalization = "=0.1.25"
 unicode-segmentation = "1.13.3"
 
 # The seed is an interpreter, and every test shells out to it: the suite's
