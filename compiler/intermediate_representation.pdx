@@ -430,6 +430,20 @@ struct LoweringContext
 end
 
 # One arm of an `if` a name is bound to, ending in the binding.
+# Whether a statement always leaves as lowering builds it: a guard that
+# leaves where a name is nil, of a name that holds only nil (#635), or an
+# `if` whose test settles (#675) to an arm that ends in a `return` or a
+# `panic`. Pinning reads only the first, which a round's re-walk tracks
+# (#537); here the arm settles as pinning left the types.
+def always_leaves?(statement, types)
+  return true if nil_guard?(statement) && settled_leaves?(statement, types)
+  return false unless statement in IfNode
+  taken = settled_arm(statement, types)
+  return false if taken.nil?
+  ending = taken.last
+  (ending in ReturnNode) || ((ending in CallNode) && ending.name == "panic")
+end
+
 def arm_binding(statement, arm)
   last = arm.last
   return [statement.with(value: nil_node(line: statement.line))] if last.nil?
@@ -649,7 +663,7 @@ def lower_body(body, owner, what, bindings, answer, context)
   # that statement is the body's last.
   mutable lowered = Lowered.new(nodes: [], bindings: bindings)
   mutable index = 0
-  while index < body.length - 1 && !(nil_guard?(body[index]) && settled_leaves?(body[index], with_bindings(context.answers, lowered.bindings)))
+  while index < body.length - 1 && !always_leaves?(body[index], with_bindings(context.answers, lowered.bindings))
     step = lower_statement(body[index], lowered.bindings, context)
     lowered = Lowered.new(nodes: lowered.nodes + step.nodes, bindings: step.bindings)
     index += 1
@@ -1024,7 +1038,7 @@ def lower_statements(statements, bindings, context)
   mutable left = false
   statements.each do |statement|
     next if left
-    left = nil_guard?(statement) && settled_leaves?(statement, with_bindings(context.answers, current))
+    left = always_leaves?(statement, with_bindings(context.answers, current))
     lowered = lower_statement(statement, current, context)
     nodes += lowered.nodes
     current = lowered.bindings
