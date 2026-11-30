@@ -1,0 +1,32 @@
+# A `next` in a block whose last statement answers a value (#671): the
+# block is handed to a method that never reads what it answers, so it
+# answers nothing, and the `next` ends its turn.
+def last_long(words)
+  mutable found = nil
+  words.each_with_index do |word, index|
+    next unless word.length > 2
+    found = "#{index}:#{word}"
+  end
+  found
+end
+
+def each_twice(words)
+  words.each do |word|
+    yield(word)
+    yield(word)
+  end
+  words.length
+end
+
+def counted(words)
+  mutable count = 0
+  each_twice(words) do |word|
+    next if word.empty?
+    count += 1
+  end
+  count
+end
+
+p(last_long(["ab", "abc", "x", "abcd"]))
+p(last_long(["a"]))
+p(counted(["a", "", "b"]))

@@ -985,7 +985,10 @@ def pin_program(written, core: nil, progress: nil)
   names = definitions.map { it.name }
   # What every scope reads beside the answers: the shapes of call the
   # methods answer, and each struct's name as the type it is.
-  fixed = methods.shapes + method_owners(methods.shapes, structs.map { it.name }) + structs.map { [it.name, ClassType.new(name: it.name)] }
+  # And each def that yields but never reads what its block answers
+  # (#671), which is handed a block that answers nothing.
+  unread = definitions.select { yields?(it.body) && yields_unread?(it.body, true) }.map { [unread_block_key(it.name), BooleanType.new] }
+  fixed = methods.shapes + method_owners(methods.shapes, structs.map { it.name }) + structs.map { [it.name, ClassType.new(name: it.name)] } + unread
   # Two passes. The first pins from the arguments whose types are known,
   # since `double(double(3))` cannot say its outer argument until `double`
   # itself is pinned, and takes a def that calls itself at the answer its

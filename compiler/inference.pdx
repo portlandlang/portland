@@ -1373,6 +1373,9 @@ end
 # for what it does. One that answers a value or nil answers that maybe
 # (#572): `names.map { it[0] }` is read for what it answers.
 def native_block_answer(node, arguments, types)
+  # A def that never reads what its block answers is handed one that
+  # answers nothing (#671), so a `next` in it builds.
+  return NOTHING if binding_type(types, unread_block_key(node.name)).some?
   yielded = yielded_types(types, yields_key(node.name, arguments))
   mutable inner = types
   mutable index = 0
@@ -2685,6 +2688,10 @@ def unnarrowed(before, after)
   layer_of(kept)
 end
 
+# The name a def that never reads what its block answers is bound under
+# (#671), which no def, field, or local is spelled as.
+def unread_block_key(name) = "#{name} reads no block"
+
 # What a proof binds where its condition is false, and where it is true:
 # a proof is the two, and each is there, read through `or` so what answers
 # is bindings and never bindings that may not be there (#607).
@@ -2713,6 +2720,21 @@ def without_bound(types, name)
   layer_of(bindings_hash(types).reject { |key, type| key == name })
 end
 
+# Whether one statement's `yield`s are unread (#671), `read` saying
+# whether the statement's own value is.
+def yield_unread?(node, read)
+  return !read && !yields?(node.values) if node in YieldNode
+  return !yields?([node.condition]) && yields_unread?(node.body, false) if node in WhileNode
+  if node in IfNode
+    return !yields?([node.condition]) && yields_unread?((node.then_body or []), read) && yields_unread?((node.else_body or []), read)
+  end
+  if (node in MethodCallNode) && node.name == "each"
+    block = node.block
+    return !yields?([node.receiver] + node.arguments) && yields_unread?(block.body, false) if block in BlockNode
+  end
+  !yields?([node])
+end
+
 # What a combination yields, one type for each value, as pinning bound it
 # under its yields key, or nil where it bound none (#607).
 def yielded_types(types, key)
@@ -2729,3 +2751,16 @@ end
 # The name what a combination yields goes by: the def and the types it
 # is called with, whatever its block answers.
 def yields_key(name, arguments) = combination_key(name, arguments, nil, false) + "&"
+
+# Whether a body never reads what its def's block answers (#671): each
+# `yield` in it stands where nothing reads its value — a statement with
+# more below it, one ending a loop's body, or one ending a block handed
+# to `each`, which reads none — and none stands inside an expression.
+# `ending_read` says whether the body's last statement is read.
+def yields_unread?(body, ending_read)
+  last = body.length - 1
+  body.each_with_index do |statement, index|
+    return false unless yield_unread?(statement, ending_read && index == last)
+  end
+  true
+end
