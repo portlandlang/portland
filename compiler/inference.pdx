@@ -742,7 +742,8 @@ end
 # subject, and runs its body; the `else` otherwise, and with none, the
 # refusal the seed makes. Nil for anything else: a subject that may not
 # read the same each time, an arm with a guard, or a pattern that is more
-# than a struct's name with fields bound to names.
+# than a struct's name with fields bound to names, or several structs'
+# names alone.
 def case_in_as_if(node)
   return nil unless steady_subject?(node.subject)
   return nil unless node.branches.all? { struct_arm?(it) }
@@ -766,6 +767,17 @@ def case_in_as_if(node)
         end
       end
       rest = [if_node(test, bound + branch.body, rest, line: branch.line)]
+    end
+    # One struct or another, each named alone (#651): the test of each,
+    # the first that holds taken.
+    if pattern in AlternativePatternNode
+      mutable either = nil
+      pattern.options.each do |option|
+        named = struct_pattern_node(option.name, [], line: branch.line)
+        test = match_test_node(node.subject, named, line: branch.line)
+        either = either.nil? ? test : logical_node("||", either, test, line: branch.line)
+      end
+      rest = [if_node(either, branch.body, rest, line: branch.line)]
     end
   end
   rest.first
@@ -1958,7 +1970,10 @@ end
 def struct_arm?(branch)
   # The pattern as a local, so the `in` test proves it below (#607).
   pattern = branch.pattern
-  return false unless branch.guard.nil? && (pattern in StructPatternNode)
+  return false unless branch.guard.nil?
+  # One struct or another, each named alone, binds nothing (#651).
+  return pattern.options.all? { (it in StructPatternNode) && it.fields.empty? } if pattern in AlternativePatternNode
+  return false unless pattern in StructPatternNode
   pattern.fields.all? { it.pattern in IdentifierNode }
 end
 
