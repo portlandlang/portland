@@ -17,4 +17,5 @@ pub mod random;
 pub mod regex;
 pub mod regexp;
 pub mod tower;
+pub mod unicode_version;
 pub mod value;
