@@ -277,6 +277,18 @@ end
 # (#572), which no def, field, or local is spelled as.
 def any_method_key(name) = "//#{name}"
 
+# The tests an `if` asks as one, joined by `||` (#572, #651). It always
+# has one to ask: a `when` names a value, and an alternation two names,
+# so the false stand-in is never reached, and the `if` always holds a
+# condition (#591).
+def any_test(tests, line)
+  mutable condition = boolean_node("false", line: line)
+  tests.each_with_index do |test, index|
+    condition = index == 0 ? test : logical_node("||", condition, test, line: line)
+  end
+  condition
+end
+
 # What an arm of a `case/in` binds, as pairs to put before the types: a
 # bare capture takes the subject's type — the plain type once an unguarded
 # `in nil` arm above has taken the absent case (the fifth form; `in
@@ -735,12 +747,8 @@ def case_as_if(node)
   return nil unless node.branches.all? { |branch| branch.values.all? { compared_literal?(it) } }
   mutable rest = node.else_body
   node.branches.reverse.each do |branch|
-    mutable condition = nil
-    branch.values.each do |value|
-      test = binary_node("==", node.subject, value, line: branch.line)
-      condition = condition.nil? ? test : logical_node("||", condition, test, line: branch.line)
-    end
-    rest = [if_node(condition, branch.body, rest, line: branch.line)]
+    tests = branch.values.map { binary_node("==", node.subject, it, line: branch.line) }
+    rest = [if_node(any_test(tests, branch.line), branch.body, rest, line: branch.line)]
   end
   (rest or []).first
 end
@@ -779,13 +787,8 @@ def case_in_as_if(node)
     # One struct or another, each named alone (#651): the test of each,
     # the first that holds taken.
     if pattern in AlternativePatternNode
-      mutable either = nil
-      pattern.options.each do |option|
-        named = struct_pattern_node(option.name, [], line: branch.line)
-        test = match_test_node(node.subject, named, line: branch.line)
-        either = either.nil? ? test : logical_node("||", either, test, line: branch.line)
-      end
-      rest = [if_node(either, branch.body, rest, line: branch.line)]
+      tests = pattern.options.map { match_test_node(node.subject, struct_pattern_node(it.name, [], line: branch.line), line: branch.line) }
+      rest = [if_node(any_test(tests, branch.line), branch.body, rest, line: branch.line)]
     end
   end
   rest.first
