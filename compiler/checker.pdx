@@ -168,6 +168,13 @@ struct GatheredCall
   positional
 end
 
+# What the walk for names declared twice has seen, as [name, kind] pairs,
+# and what it has found (check_redefinitions).
+struct RedefinitionWalk
+  found
+  seen
+end
+
 # A closure resolved (#94): the memo, and the files to check, children
 # before parents.
 struct Resolution
@@ -1149,7 +1156,7 @@ def check_program_with(nodes, source, file, imports, sharpened)
   annotated = check_annotations(nodes, source, scope, [])
   found = check_requires(nodes, false, scope, annotated)
   walked = check_redefinitions(nodes, "", scope, imported_names(imports), found)
-  hidden = check_private_constant_names(nodes, "", scope, walked.last)
+  hidden = check_private_constant_names(nodes, "", scope, walked.found)
   ordered = check_written_order(nodes, scope, hidden)
   in_source_order(check_body(nodes, scope, ordered))
 end
@@ -1212,8 +1219,8 @@ def check_redefinitions(nodes, home, scope, mutable seen, mutable found)
   nodes.each do |node|
     if node in ModuleDefNode
       walked = check_redefinitions(node.body, qualified_under(home, node.path.join("::")), scope, seen, found)
-      seen = walked.first
-      found = walked.last
+      seen = walked.seen
+      found = walked.found
       next
     end
     if (node in AssignmentNode) && home.empty? && lone_capital?(node.name)
@@ -1250,7 +1257,7 @@ def check_redefinitions(nodes, home, scope, mutable seen, mutable found)
       seen = seen + [[qualified, "declaration"]]
     end
   end
-  [seen, found]
+  RedefinitionWalk.new(found: found, seen: seen)
 end
 
 # `require` and `require_relative` take a string literal at a file's top
