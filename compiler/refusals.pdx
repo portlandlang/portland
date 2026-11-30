@@ -303,7 +303,7 @@ def render_refusal(refusal)
   in ConstantMutableRefusal(name:) then sentence("#{spelled(name)} is a constant", "a constant cannot be mutable")
   in LoneCapitalRefusal(name:) then sentence("#{spelled(name)} is a single capital", "spell a constant with two characters or more, a local in lowercase")
   else
-    panic "refusals: no sentence for #{refusal.inspect}"
+    panic "refusals: no sentence for #{inspect(refusal)}"
   end
 end
 
@@ -324,7 +324,7 @@ def render_wanted(wanted)
   in WantedTrait(name:) then name
   in WantedDemands(demands:) then demands.map { spelled(it) }.join(", ")
   else
-    panic "refusals: no rendering for #{wanted.inspect}"
+    panic "refusals: no rendering for #{inspect(wanted)}"
   end
 end
 

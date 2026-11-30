@@ -6462,6 +6462,40 @@ fn enumerable_trait_on_both_oracles() {
     assert_both_oracles_refuse("enumerable_refusal.pdx", None, &cases);
 }
 
+/// A refusal the renderer has no sentence for panics in its own words,
+/// with the refusal written out (#678): a struct has no `inspect` method,
+/// so the panic writes it with `inspect(value)`.
+#[test]
+fn portland_refusals_name_a_refusal_with_no_sentence() {
+    let library = format!("{}/../compiler/refusals", env!("CARGO_MANIFEST_DIR"));
+    let driver = std::env::temp_dir().join("refusals_unknown_driver.pdx");
+    std::fs::write(
+        &driver,
+        format!(
+            "require_relative \"{library}\"\n\
+             struct StrayRefusal\n\
+             \x20 name\n\
+             end\n\
+             puts render_refusal(StrayRefusal.new(name: \"x\"))\n"
+        ),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_pdx"))
+        .arg(&driver)
+        .output()
+        .expect("failed to run pdx");
+    assert!(
+        !output.status.success(),
+        "a refusal with no sentence should panic"
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("refusals: no sentence for StrayRefusal(name: \"x\")"),
+        "the panic should name the refusal:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 /// `refusals.pdx` — the one place the checker's voice lives (ADR 0047 §4).
 /// Every sentence shape the ADR pins, rendered from its tagged refusal, plus
 /// the rulings the renderer owns: the dump's type spelling, fact–dash–hint
