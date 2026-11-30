@@ -1,0 +1,31 @@
+# `==` and `!=` between structs of different types (#643): never equal,
+# as on the seed, and one of several structs is equal to one struct only
+# where it is that struct and holds the same.
+struct IntegerType
+end
+
+struct ComplexType
+end
+
+struct ArrayType
+  element
+end
+
+def complex?(type) = type == ComplexType.new
+
+def not_complex?(type) = type != ComplexType.new
+
+def array_of_integers?(type) = type == ArrayType.new(element: IntegerType.new)
+
+def pick(index)
+  return IntegerType.new if index == 0
+  return ComplexType.new if index == 1
+  ArrayType.new(element: IntegerType.new)
+end
+
+p(complex?(IntegerType.new))
+p(complex?(ComplexType.new))
+p(not_complex?(IntegerType.new))
+p(array_of_integers?(pick(0)))
+p(array_of_integers?(pick(2)))
+p(complex?(pick(1)))
