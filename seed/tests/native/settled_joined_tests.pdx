@@ -1,0 +1,28 @@
+# A condition that joins two `in` tests with `&&` settles where either
+# side does (#675): in a combination where the left never holds, the arm
+# that reads what the test would prove is never built.
+struct Pair
+  key
+  value
+end
+
+struct Single
+  value
+end
+
+def keys_agree?(first, second)
+  if (first in Pair) && (second in Pair)
+    return first.key == second.key
+  end
+  false
+end
+
+def either_single?(first, second)
+  return true if (first in Single) || (second in Single)
+  false
+end
+
+p(keys_agree?(Pair.new(key: "a", value: 1), Pair.new(key: "a", value: 2)))
+p(keys_agree?(Single.new(value: 1), Pair.new(key: "a", value: 2)))
+p(either_single?(Single.new(value: 1), Pair.new(key: "a", value: 2)))
+p(either_single?(Pair.new(key: "b", value: 1), Pair.new(key: "a", value: 2)))

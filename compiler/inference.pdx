@@ -1852,24 +1852,9 @@ end
 # others, which read fields that struct has none of, and they are passed
 # over.
 def settled_arm(node, types)
-  test = node.condition
-  # `nil?` of a name that holds only nil is true (#635), and `empty?` of
-  # one that holds an array nothing goes into (#637).
-  return (node.then_body or []) if always_nil?(test, types) || always_empty?(test, types)
-  return nil unless test in MatchTestNode
-  # The subject and the pattern as locals, so what an `in` test proves of
-  # each holds below it (#607).
-  subject = test.subject
-  pattern = test.pattern
-  return nil unless (subject in IdentifierNode) && (pattern in StructPatternNode) && pattern.fields.empty?
-  held = synthesize_name(subject.name, types)
-  # Only of a struct the program declares: a builtin type's name is bound
-  # nowhere, and its tests are the build's to settle elsewhere.
-  return nil unless binding_type(types, pattern.name) == ClassType.new(name: pattern.name)
-  # A struct the program never makes is one no value is.
-  return (node.else_body or []) if binding_type(types, made_key(pattern.name)).nil?
-  return nil unless (held in StructType) && held != ANY_STRUCT
-  held.name == pattern.name ? (node.then_body or []) : (node.else_body or [])
+  verdict = settled_test(node.condition, types)
+  return nil if verdict.nil?
+  verdict ? (node.then_body or []) : (node.else_body or [])
 end
 
 # Whether a statement always leaves as the native build runs it (#635):
@@ -1891,6 +1876,43 @@ def settled_panics?(body, types)
   return false unless last in IfNode
   settled = settled_arm(last, types)
   settled.some? && settled_panics?(settled, types)
+end
+
+# Whether a condition holds whichever way the program goes, as the native
+# build reads it (#572), or nil where it may go either way. Each test it
+# settles reads only names, so one left unread changes nothing.
+def settled_test(test, types)
+  # `nil?` of a name that holds only nil is true (#635), and `empty?` of
+  # one that holds an array nothing goes into (#637).
+  return true if always_nil?(test, types) || always_empty?(test, types)
+  # Two tests joined settle where one side decides them (#675).
+  if test in LogicalNode
+    left = settled_test(test.left, types)
+    right = settled_test(test.right, types)
+    if test.operator == "&&"
+      return false if left == false || right == false
+      return true if left == true && right == true
+    end
+    if test.operator == "||"
+      return true if left == true || right == true
+      return false if left == false && right == false
+    end
+    return nil
+  end
+  return nil unless test in MatchTestNode
+  # The subject and the pattern as locals, so what an `in` test proves of
+  # each holds below it (#607).
+  subject = test.subject
+  pattern = test.pattern
+  return nil unless (subject in IdentifierNode) && (pattern in StructPatternNode) && pattern.fields.empty?
+  held = synthesize_name(subject.name, types)
+  # Only of a struct the program declares: a builtin type's name is bound
+  # nowhere, and its tests are the build's to settle elsewhere.
+  return nil unless binding_type(types, pattern.name) == ClassType.new(name: pattern.name)
+  # A struct the program never makes is one no value is.
+  return false if binding_type(types, made_key(pattern.name)).nil?
+  return nil unless (held in StructType) && held != ANY_STRUCT
+  held.name == pattern.name
 end
 
 # Whether a method answers a call (ADR 0093, #536), by its shape: the
