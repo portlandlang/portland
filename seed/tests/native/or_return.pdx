@@ -1,0 +1,20 @@
+# `name = maybe or return value` is the guard it means (#667): the name
+# bound to what is there, or the def left with the value.
+def named(parts, target)
+  last_part = parts.last or return "#{target}.pdx"
+  last_part + ".x"
+end
+
+def first_long(words)
+  if words.length > 1
+    found = words.find { it.length > 3 } or return "none"
+    return found.upcase
+  end
+  "short"
+end
+
+puts named(["a", "b"], "t")
+puts named([], "t")
+puts first_long(["to", "three"])
+puts first_long(["to", "be"])
+puts first_long(["one"])

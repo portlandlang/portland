@@ -823,8 +823,9 @@ def lower_library(node, bindings, context)
 end
 
 def lower_program(written, core: nil, progress: nil)
-  # A constant is a def from here on, as pinning reads it (#562).
-  nodes = constants_as_defs(written)
+  # A constant is a def from here on, as pinning reads it (#562), and an
+  # `or return` the guard it means (#667).
+  nodes = return_guarded_program(constants_as_defs(written))
   build_note(progress, "pinning: every value's type, from how the program calls its defs") if progress.some?
   pinned = pin_program(nodes, core: core, progress: progress)
   definitions = pinned.definitions

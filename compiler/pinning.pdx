@@ -974,7 +974,7 @@ def pin_expression(node, walk, answers, names)
 end
 
 def pin_program(written, core: nil, progress: nil)
-  nodes = constants_as_defs(written)
+  nodes = return_guarded_program(constants_as_defs(written))
   own = nodes.select { it in DefNode }
   structs = nodes.select { it in StructDefNode }
   methods = type_methods(nodes, core)
@@ -1233,6 +1233,46 @@ end
 
 # A pinned type as the dump and the refusals write it.
 def render_pinned_type(type) = type == NOTHING ? "nothing" : render_type(type)
+
+# A body with each `name = maybe or return value` in it as the guard it
+# means (#667), or nil where there is no body.
+def return_guarded_body(body)
+  return nil if body.nil?
+  body.flat_map { return_guarded_statements(it) }
+end
+
+# A node with the bodies it holds guarded: a def's, an `if`'s arms, a
+# loop's, a `case`'s arms, a struct's methods, a module's.
+def return_guarded_node(node)
+  case node
+  in DefNode then node.with(body: return_guarded_body(node.body))
+  in IfNode then node.with(then_body: return_guarded_body(node.then_body), else_body: return_guarded_body(node.else_body))
+  in WhileNode then node.with(body: return_guarded_body(node.body))
+  in CaseNode then node.with(branches: node.branches.map { it.with(body: return_guarded_body(it.body)) }, else_body: return_guarded_body(node.else_body))
+  in CaseInNode then node.with(branches: node.branches.map { (it in InBranchNode) ? it.with(body: return_guarded_body(it.body)) : it }, else_body: return_guarded_body(node.else_body))
+  in StructDefNode then node.with(methods: node.methods.map { return_guarded_node(it) })
+  in ModuleDefNode then node.with(body: return_guarded_body(node.body))
+  else node
+  end
+end
+
+# A program as the native build reads it (#667), with every body guarded.
+# Done twice, it is done once.
+def return_guarded_program(nodes) = nodes.map { return_guarded_node(it) }
+
+# `name = maybe or return value` as two statements (#667): the name bound
+# to the maybe, and a `return` where it is nil. Lowering cannot leave a
+# def from inside an expression; the guard leaves from a statement, and
+# the name is opened below it as `nil?` proves it (#644).
+def return_guarded_statements(node)
+  return [return_guarded_node(node)] unless node in AssignmentNode
+  value = node.value
+  return [node] unless (value in LogicalNode) && value.operator == "||"
+  leaving = value.right
+  return [node] unless leaving in ReturnNode
+  test = method_call_node(identifier_node(node.name, line: node.line), "nil?", [], nil, line: node.line)
+  [node.with(value: value.left), if_node(test, [leaving], nil, line: node.line)]
+end
 
 # What every `return` a walk passed answers, the ones inside blocks among
 # them.
