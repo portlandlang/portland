@@ -2074,9 +2074,10 @@ def synthesize_binary(node, types)
     # And an array joined with what is not known is read as that array,
     # so a def that joins an array with what it answers itself has a way
     # out to be read from. The other side is held to it once it is known.
+    # An empty one stays empty, for what is appended to it to name (#655).
     if native_reading?(types) && node.operator == "+"
-      return left if (left in ArrayType) && left != ArrayType.new(element: UnknownType.new) && right == UnknownType.new
-      return right if (right in ArrayType) && right != ArrayType.new(element: UnknownType.new) && left == UnknownType.new
+      return left if (left in ArrayType) && right == UnknownType.new
+      return right if (right in ArrayType) && left == UnknownType.new
     end
     return left if (left in ArrayType) && (right in ArrayType)
     # A set's union and difference answer a set (ADR 0082).
