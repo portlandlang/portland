@@ -115,6 +115,15 @@ struct Declarations
   visibilities
 end
 
+# A bare call, gathered for run mode's sharpening (ADR 0049 §4): the def
+# it names, the types it hands by place, and a KeywordType for each it
+# hands by label.
+struct GatheredCall
+  keywords
+  name
+  positional
+end
+
 # A closure resolved (#94): the memo, and the files to check, children
 # before parents.
 struct Resolution
@@ -159,6 +168,20 @@ struct Scope
   visibilities
 end
 
+# One of the entry's defs in run mode (ADR 0049 §4), with the parameters
+# every caller agrees on: a SharpenedParameter each.
+struct SharpenedDef
+  name
+  parameters
+end
+
+# A parameter every caller agrees on, and the type they agree on, which
+# the def's body reads it at (ADR 0048 ruling 4).
+struct SharpenedParameter
+  name
+  type
+end
+
 # A name the top level reads when a line of it runs (#514): read as a name
 # (`name`), as a struct being made (`made`), or as a trait a struct
 # includes (`trait`), and the node at the top level whose line reads it.
@@ -191,7 +214,7 @@ def agreed_parameters(node, calls, declarations)
     next if disqualified || seen.length != 1
     agreed = seen.first or UnknownType.new
     next unless known?(agreed)
-    pairs << [parameter.name, agreed]
+    pairs << SharpenedParameter.new(name: parameter.name, type: agreed)
   end
   pairs
 end
@@ -224,11 +247,10 @@ end
 # keyword parameter, the default's type when omitted — or nil where the
 # call cannot be paired with it.
 def argument_passed(parameter, position, call, globals)
-  positional_types = value_at_checked(call, 1)
-  keyword_types = value_at_checked(call, 2)
+  positional_types = call.positional
   if parameter in KeywordParameterNode
-    given = keyword_types.find { it[0] == parameter.name }
-    return value_at_checked(given, 1) unless given.nil?
+    given = call.keywords.find { it.label == parameter.name }
+    return given.type unless given.nil?
     return parameter_type(parameter, globals) if parameter.default.some?
     return nil
   end
@@ -313,8 +335,8 @@ def called_reads(name, site, defs, visited)
   called.body.flat_map { order_reads(it, site, defs, bound, visited + [name]) }
 end
 
-# Every bare call in a body with its argument types — [name, positional
-# types, [[label, type]]] — read with the scoping the checks use: a def
+# Every bare call in a body with its argument types, a GatheredCall each,
+# read with the scoping the checks use: a def
 # body from its parameters, a loop or block body with its rebindings
 # forgotten, a nested body's captures unknown. Struct, trait, and module
 # bodies are skipped, since a bare call inside them may reach their own
@@ -378,19 +400,19 @@ def calls_in_node(node, locals, globals, mutable found)
     arguments.each do |argument|
       found = calls_in_node(argument, locals, globals, found)
       if argument in KeywordArgumentNode
-        keywords << [argument.label, synthesize(argument.value, with_bindings(globals, locals))]
+        keywords << KeywordType.new(label: argument.label, type: synthesize(argument.value, with_bindings(globals, locals)))
       else
         positional << synthesize(argument, with_bindings(globals, locals))
       end
     end
-    found << [name, positional, keywords]
+    found << GatheredCall.new(keywords: keywords, name: name, positional: positional)
     calls_in_block(node, UnknownType.new, locals, globals, found)
   # A def with no arguments handed is called by its bare name, which
   # parses as a name and not as a call (#585). A local of that name is
   # the local, and only a name the file can see declared is counted.
   in IdentifierNode(name:)
     return found if binding_type(locals, name).some? || binding_type(globals, name).nil?
-    found + [[name, [], []]]
+    found + [GatheredCall.new(keywords: [], name: name, positional: [])]
   in MethodCallNode | SafeMethodCallNode
     found = calls_in_node(node.receiver, locals, globals, found)
     node.arguments.each do |argument|
@@ -1581,12 +1603,12 @@ end
 # A def cannot see the locals around it — its body starts from its
 # parameters alone (a default lends its type, as in inference).
 def def_scope(node, scope)
-  agreed = scope.sharpened.find { it[0] == node.name }
-  agreed_pairs = if agreed.nil? then [] else value_at_checked(agreed, 1) end
+  agreed = scope.sharpened.find { it.name == node.name }
+  agreed_pairs = if agreed.nil? then [] else agreed.parameters end
   mutable locals = no_bindings
   node.parameters.each do |parameter|
-    sharpened = agreed_pairs.find { it[0] == parameter.name }
-    type = if sharpened.nil? then parameter_type(parameter, scope.globals) else value_at_checked(sharpened, 1) end
+    sharpened = agreed_pairs.find { it.name == parameter.name }
+    type = if sharpened.nil? then parameter_type(parameter, scope.globals) else sharpened.type end
     locals = with_bound(locals, parameter.name, type)
   end
   scope.with(locals: locals)
@@ -1965,7 +1987,7 @@ def shape_methods(declaration, traits)
   methods
 end
 
-# [def_name, [[parameter, type]]] for the entry's top-level defs.
+# A SharpenedDef for each of the entry's top-level defs.
 def sharpen_parameters(entry, files)
   mutable calls = []
   files.each do |file|
@@ -1977,8 +1999,8 @@ def sharpen_parameters(entry, files)
   mutable sharpened = []
   defs.each do |node|
     next if defs.select { it.name == node.name }.length > 1
-    pairs = agreed_parameters(node, calls.select { it[0] == node.name }, entry_declarations)
-    sharpened << [node.name, pairs] unless pairs.empty?
+    pairs = agreed_parameters(node, calls.select { it.name == node.name }, entry_declarations)
+    sharpened << SharpenedDef.new(name: node.name, parameters: pairs) unless pairs.empty?
   end
   sharpened
 end
