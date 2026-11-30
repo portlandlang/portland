@@ -1086,8 +1086,14 @@ def lower_value(node, bindings, context)
   # a call with a dot that it answers is a call of that def.
   if node in MethodCallNode
     scope = with_bindings(yielding_answers(context.answers, context.yielding), bindings)
-    called = native_method_call(node, synthesize(node.receiver, scope), scope)
-    return lower_value(called, bindings, context) if called.some?
+    dotted = synthesize(node.receiver, scope)
+    called = native_method_call(node, dotted, scope)
+    if called.some?
+      lowered = lower_value(called, bindings, context)
+      # One struct's elements kept are read as that struct's (#658).
+      kept = kept_array(node, dotted)
+      return kept.nil? ? lowered : lowered.with(type: kept)
+    end
     # `System` is the floor's (ADR 0068), where no local has the name.
     if (node.receiver in IdentifierNode) && node.receiver.name == "System" && binding_type(bindings, "System").nil?
       return lower_system(node, bindings, inner, context.root)

@@ -1,0 +1,18 @@
+# The elements of one struct, kept by `select { it in Name }`, are that
+# struct's: a field another struct holds at another type is read at this
+# one's (#658).
+struct Cat
+  tricks
+end
+
+struct Dog
+  tricks
+end
+
+def dog_tricks(pets) = pets.select { it in Dog }.map { it.tricks.length }
+
+def cat_tricks(pets) = pets.filter { |pet| pet in Cat }.map { |cat| cat.tricks + 1 }
+
+pets = [Cat.new(tricks: 2), Dog.new(tricks: ["sit", "stay"]), Cat.new(tricks: 0)]
+p(dog_tricks(pets))
+p(cat_tricks(pets))
