@@ -1229,7 +1229,11 @@ def lower_value(node, bindings, context)
       return library_call("**", opened_for(first, "**"), [opened_for(second, "**")], node)
     end
     refuse_native("the operator '#{operator}'", node) unless %w[< <= > >= == !=].include?(operator)
-    refuse_native("'#{operator}' between #{with_article(first.type)} and #{with_article(second.type)}", node) unless before == after
+    # Two structs of different types, or one of several and one, are
+    # compared as any two structs are (#643): the runtime holds them
+    # unequal where their shapes differ, as the seed does.
+    both_structs = (before in StructType) && (after in StructType) && %w[== !=].include?(operator)
+    refuse_native("'#{operator}' between #{with_article(first.type)} and #{with_article(second.type)}", node) unless before == after || both_structs
     refuse_native("'#{operator}' between Booleans", node) if before == BooleanType.new && !%w[== !=].include?(operator)
     # Arrays and structs are equal or not, by what they hold (#579);
     # ordering them is unbuilt.
