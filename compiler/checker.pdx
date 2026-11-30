@@ -669,7 +669,8 @@ def check_closure_with(path, mutable checked, sharpen, load_path, core)
   # The core is loaded ahead of every program (ADR 0093), so what it
   # declares is in scope in every file, as a required file's would be.
   loaded = core or core_nodes
-  core_declared = declarations_of(core_declaring_nodes(loaded)).with(builtins: core_function_names(loaded))
+  core_written = declarations_of(core_declaring_nodes(loaded))
+  core_declared = core_written.with(builtins: core_function_names(loaded))
   mutable found = []
   files.each do |file|
     own = if entry.some? && file.path == entry.path then sharpened else [] end
