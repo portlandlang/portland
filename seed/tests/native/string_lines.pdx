@@ -1,0 +1,7 @@
+# A String's lines, each with the newline that ends it (#560), by the
+# rule the seed answers with (#581).
+p("one\ntwo\n".lines)
+p("one\r\ntwo".lines)
+p("".lines)
+source = "def a\n  1\nend\n"
+p(source.lines.length)

@@ -8691,20 +8691,13 @@ impl<W: std::io::Write> Interpreter<W> {
                     })
                     .collect::<String>(),
             ),
-            (Value::String(text), "lines", []) => {
-                let mut lines = Vec::new();
-                let mut current = String::new();
-                for character in text.chars() {
-                    current.push(character);
-                    if character == '\n' {
-                        lines.push(Value::String(std::mem::take(&mut current)));
-                    }
-                }
-                if !current.is_empty() {
-                    lines.push(Value::String(current));
-                }
-                Value::array(lines)
-            }
+            // Ruby's rule, one copy with the runtime's (#581).
+            (Value::String(text), "lines", []) => Value::array(
+                portland_ruby_rules::lines(text)
+                    .into_iter()
+                    .map(|line| Value::String(line.to_string()))
+                    .collect(),
+            ),
             // Where a substring starts — a maybe, counted in characters the
             // way `length` counts them.
             (Value::String(text), "index", [Value::String(needle)]) => text

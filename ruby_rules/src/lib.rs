@@ -80,6 +80,13 @@ pub fn split(text: &str, separator: Option<&str>, limit: i64) -> Vec<String> {
     pieces
 }
 
+/// `String#lines` by Ruby's rule: each line with the newline that ends
+/// it, the last without one where the text does not end in one. An empty
+/// string has no lines.
+pub fn lines(text: &str) -> Vec<&str> {
+    text.split_inclusive('\n').collect()
+}
+
 /// `String#to_i` by Ruby's rule (ADR 0061), which never fails: leading
 /// whitespace, one sign, the prefix of the base asked for — any of them,
 /// or a bare `0` for octal, when the base is 0 — then digits of the base
@@ -253,6 +260,14 @@ mod tests {
         assert_eq!(split("a,b,c", Some(","), 2), ["a", "b,c"]);
         assert_eq!(split("ab", Some(""), 0), ["a", "b"]);
         assert!(split("", Some(","), 0).is_empty());
+    }
+
+    #[test]
+    fn lines_keep_their_newlines() {
+        assert_eq!(lines("a\nb\n"), ["a\n", "b\n"]);
+        assert_eq!(lines("a\r\nb"), ["a\r\n", "b"]);
+        assert_eq!(lines("\n\n"), ["\n", "\n"]);
+        assert!(lines("").is_empty());
     }
 
     #[test]

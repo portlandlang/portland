@@ -177,6 +177,16 @@ pub unsafe extern "C" fn portland_string_chars(text: *const StringBlock) -> *mut
     unsafe { strings_of(text_of(text).graphemes(true)) }
 }
 
+/// `text.lines`: each line with the newline that ends it, by Ruby's rule
+/// (#581).
+///
+/// # Safety
+/// `text` points at a live String, whose bytes are UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn portland_string_lines(text: *const StringBlock) -> *mut ArrayBlock {
+    unsafe { strings_of(portland_ruby_rules::lines(text_of(text)).into_iter()) }
+}
+
 /// `text.chop`: without its last character.
 ///
 /// # Safety
