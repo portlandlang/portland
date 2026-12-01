@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Native: `maybe or nil`** ([#591](https://github.com/portlandlang/portland/issues/591)) — refused natively as `'||'` between a maybe and a Nil. Nil standing in for a maybe that is not there is the maybe itself, so `System.read_file(path) or nil` asks whether a file can be read, as the checker's `readable?` now does where it read `.failure?`, which a native build does not hold. Fixture: `maybe_or_nil.pdx`.
 - **Native: `keys` and `values` of a Hash** ([#560](https://github.com/portlandlang/portland/issues/560), [#591](https://github.com/portlandlang/portland/issues/591)) — refused natively. The native core gathers each from the Hash's pairs, in the order they were put in. Fixture: `hash_keys_and_values.pdx`.
 - **Native: `chomp` on a String** ([#560](https://github.com/portlandlang/portland/issues/560), [#591](https://github.com/portlandlang/portland/issues/591)) — refused natively. The runtime takes one line ending off by the seed's rule, moved to ruby_rules so both read it from one place. Fixture: `string_chomp.pdx`.
 - **Native: `min` and `max` of an array** ([#560](https://github.com/portlandlang/portland/issues/560), [#591](https://github.com/portlandlang/portland/issues/591)) — refused natively. The native core writes each as a walk that keeps the least or the greatest element so far, nil of an empty array. Fixture: `array_min_and_max.pdx`.

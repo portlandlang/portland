@@ -1322,6 +1322,10 @@ def lower_value(node, bindings, context)
       written = lower_value(right, bindings, inner)
       # An empty array standing in for an array is that array.
       fallback = written.type == EMPTY_ARRAY && (first.type.inner in ArrayType) ? written.with(type: first.type.inner) : written
+      # Nil standing in for a maybe that is not there is the maybe itself,
+      # as `System.read_file(path) or nil` asks of a file that may be
+      # missing (#591).
+      return first if fallback.type == NilType.new
       fits = fallback.type == first.type || fallback.type == first.type.inner
       # One struct standing in for one of several is one of them (#572).
       return IntermediateDefault.new(type: first.type.inner, value: first, fallback: fallback) if !fits && held_as?(fallback.type, first.type.inner)
