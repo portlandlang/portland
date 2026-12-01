@@ -1,0 +1,11 @@
+# `min` and `max` of an array (#560): the least and the greatest
+# element, or nil of an empty one.
+lows = [5, 2, 9, 2]
+p(lows.min)
+p(lows.max)
+p(["pear", "apple", "fig"].min)
+p(["pear", "apple", "fig"].max)
+none = lows.select { it > 10 }
+p(none.min)
+lowest = lows.min
+p(lowest.some? ? lowest - 1 : 0)
