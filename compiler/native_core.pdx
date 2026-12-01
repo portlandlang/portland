@@ -178,6 +178,14 @@ NATIVE_CORE_SOURCE = <<~PORTLAND
       self.length == 0
     end
 
+    def keys
+      mutable gathered = []
+      self.each do |key, value|
+        gathered << key
+      end
+      gathered
+    end
+
     def map
       mutable gathered = []
       self.each do |key, value|
@@ -207,6 +215,14 @@ NATIVE_CORE_SOURCE = <<~PORTLAND
         kept = kept.merge({key => value}) if yield(key, value)
       end
       kept
+    end
+
+    def values
+      mutable gathered = []
+      self.each do |key, value|
+        gathered << value
+      end
+      gathered
     end
   end
   PORTLAND

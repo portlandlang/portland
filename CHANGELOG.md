@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Native: `keys` and `values` of a Hash** ([#560](https://github.com/portlandlang/portland/issues/560), [#591](https://github.com/portlandlang/portland/issues/591)) — refused natively. The native core gathers each from the Hash's pairs, in the order they were put in. Fixture: `hash_keys_and_values.pdx`.
 - **Native: `min` and `max` of an array** ([#560](https://github.com/portlandlang/portland/issues/560), [#591](https://github.com/portlandlang/portland/issues/591)) — refused natively. The native core writes each as a walk that keeps the least or the greatest element so far, nil of an empty array. Fixture: `array_min_and_max.pdx`.
 - **Native: `rindex` on a String** ([#560](https://github.com/portlandlang/portland/issues/560), [#591](https://github.com/portlandlang/portland/issues/591)) — refused natively. The runtime finds the last match by the seed's rule, moved to ruby_rules so both read it from one place. Fixture: `string_rindex.pdx`.
 - **Native: a parameter only ever handed the empty array, rebound in the body** ([#684](https://github.com/portlandlang/portland/issues/684), [#591](https://github.com/portlandlang/portland/issues/591)) — refused as "a parameter that is a `[Unknown]`". A combination's parameter handed `[]` is now the array its body leaves it as, and a call that hands `[]` there is read as handing that array. Fixture: `empty_array_handed_to_a_rebound_parameter.pdx`.

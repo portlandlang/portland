@@ -1,0 +1,11 @@
+# `keys` and `values` of a Hash (#560): each in the order the pairs
+# were put in.
+struct Pet
+  name
+end
+
+pets = {"b" => Pet.new(name: "Rex"), "a" => Pet.new(name: "Tom")}
+p(pets.keys)
+p(pets.keys.reverse)
+p(pets.values.map { it.name })
+p({"x" => 1}.reject { |key, value| value > 0 }.keys.empty?)
