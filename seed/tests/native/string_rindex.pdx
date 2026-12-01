@@ -1,0 +1,9 @@
+# `rindex` of a String (#560): the character position of the last
+# match, or nil, by the rule the seed finds it with.
+home = "Outer::Inner::Name"
+p(home.rindex("::"))
+p("é::b".rindex("::"))
+p("abc".rindex(""))
+p("abc".rindex("z"))
+cut = home.rindex("::")
+p(cut.some? ? home.slice(0, cut) : "")

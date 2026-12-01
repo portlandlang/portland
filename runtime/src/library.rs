@@ -275,6 +275,23 @@ pub unsafe extern "C" fn portland_string_index(
     }
 }
 
+/// `text.rindex(needle)`: how many characters come before the last place
+/// the needle is, or `i64::MIN` where it is nowhere, which the compiled
+/// program reads as nothing. The rule is the seed's.
+///
+/// # Safety
+/// Both point at live Strings, whose bytes are UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn portland_string_rindex(
+    text: *const StringBlock,
+    needle: *const StringBlock,
+) -> i64 {
+    unsafe {
+        portland_ruby_rules::rindex(text_of(text), text_of(needle), None)
+            .map_or(i64::MIN, |position| position as i64)
+    }
+}
+
 /// `text.slice(start, length)`: the run of characters, which is empty
 /// past either end.
 ///

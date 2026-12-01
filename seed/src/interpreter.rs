@@ -1105,30 +1105,11 @@ fn round_integer(number: i64, digits: i64, method: &str) -> Value {
 
 /// `rindex` (#106): the last grapheme position where `needle` starts, at
 /// or before `from` when given (counted from the end if negative), a
-/// maybe.
+/// maybe. The rule is shared with the runtime's.
 fn last_position_of(text: &str, needle: &str, from: Option<i64>) -> Value {
-    let starts: Vec<usize> = text.grapheme_indices(true).map(|(at, _)| at).collect();
-    let length = starts.len() as i64;
-    let mut limit = from.unwrap_or(length);
-    if limit < 0 {
-        limit += length;
-        if limit < 0 {
-            return Value::Nil;
-        }
-    }
-    let limit = (limit.min(length)) as usize;
-    // An empty needle is found where the search starts — at the end itself
-    // when nothing caps it, as Ruby's `"abc".rindex("")` is 3.
-    if needle.is_empty() {
-        return Value::present(Value::Integer(limit as i64));
-    }
-    let candidates = starts.iter().enumerate().take(limit + 1);
-    for (position, &at) in candidates.rev() {
-        if text[at..].starts_with(needle) {
-            return Value::present(Value::Integer(position as i64));
-        }
-    }
-    Value::Nil
+    portland_ruby_rules::rindex(text, needle, from).map_or(Value::Nil, |position| {
+        Value::present(Value::Integer(position as i64))
+    })
 }
 
 /// Ruby's `String#succ` (#106), the rule `rb_str_succ` follows: the

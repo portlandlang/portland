@@ -87,6 +87,33 @@ pub fn lines(text: &str) -> Vec<&str> {
     text.split_inclusive('\n').collect()
 }
 
+/// `String#rindex` by Ruby's rule: the character position of the last
+/// match starting at or before `from` (the end where none is given, and
+/// counted from the end where it is negative), or None. An empty needle
+/// is found where the search starts, as `"abc".rindex("")` is 3.
+pub fn rindex(text: &str, needle: &str, from: Option<i64>) -> Option<usize> {
+    let starts: Vec<usize> = text.grapheme_indices(true).map(|(at, _)| at).collect();
+    let length = starts.len() as i64;
+    let mut limit = from.unwrap_or(length);
+    if limit < 0 {
+        limit += length;
+        if limit < 0 {
+            return None;
+        }
+    }
+    let limit = limit.min(length) as usize;
+    if needle.is_empty() {
+        return Some(limit);
+    }
+    let candidates = starts.iter().enumerate().take(limit + 1);
+    for (position, &at) in candidates.rev() {
+        if text[at..].starts_with(needle) {
+            return Some(position);
+        }
+    }
+    None
+}
+
 /// What `strip`, `lstrip`, and `rstrip` take off a String's ends, by
 /// Ruby's rule: whitespace, and NUL with it (#344).
 pub fn strippable(character: char) -> bool {
@@ -274,6 +301,16 @@ mod tests {
         assert_eq!(lines("a\r\nb"), ["a\r\n", "b"]);
         assert_eq!(lines("\n\n"), ["\n", "\n"]);
         assert!(lines("").is_empty());
+    }
+
+    #[test]
+    fn rindex_counts_characters_from_the_last_match() {
+        assert_eq!(rindex("a::b::c", "::", None), Some(4));
+        assert_eq!(rindex("é::b", "::", None), Some(1));
+        assert_eq!(rindex("abc", "", None), Some(3));
+        assert_eq!(rindex("abcabc", "a", Some(2)), Some(0));
+        assert_eq!(rindex("abc", "a", Some(-4)), None);
+        assert_eq!(rindex("abc", "z", None), None);
     }
 
     #[test]
