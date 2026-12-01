@@ -359,6 +359,15 @@ pub unsafe extern "C" fn portland_string_strip(text: *const StringBlock) -> *mut
     unsafe { string_of(text_of(text).trim_matches(portland_ruby_rules::strippable)) }
 }
 
+/// `text.chomp`: without one line ending at its end, by the seed's rule.
+///
+/// # Safety
+/// `text` points at a live String, whose bytes are UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn portland_string_chomp(text: *const StringBlock) -> *mut StringBlock {
+    unsafe { string_of(portland_ruby_rules::chomp(text_of(text))) }
+}
+
 /// `text.lstrip`: without the whitespace and the NULs at its start, by
 /// Ruby's rule (#581).
 ///
