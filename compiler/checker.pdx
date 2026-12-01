@@ -1930,6 +1930,13 @@ def range_bounds(pattern)
   [low, high]
 end
 
+# Whether the file at a path can be read. A read that fails is read
+# beside an `or`, the one way a native build reads a failure.
+def readable?(path)
+  text = (System.read_file(path) or nil)
+  text.some?
+end
+
 # Where `require name` lands (ADR 0077 §2): the first directory on the path
 # holding exactly one of the name's candidate files; nil for a core name,
 # a name found nowhere, or a name two files answer to.
@@ -1938,7 +1945,7 @@ def require_on_load_path(name, load_path)
   mutable found = nil
   load_path.each do |directory|
     next unless found.nil?
-    hits = require_candidates(name, directory).reject { System.read_file(it).failure? }
+    hits = require_candidates(name, directory).select { readable?(it) }
     # Two files answering one name refuse here, before anything is checked
     # or run — the evaluator's sentence, said first.
     panic("cannot load '#{name}' — both #{hits.join(" and ")} are on the load path; keep one") if hits.length > 1

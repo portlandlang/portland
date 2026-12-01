@@ -1,0 +1,12 @@
+# Nil standing in for a maybe that is not there is the maybe itself
+# (#591): `System.read_file(path) or nil` asks whether a file can be read.
+def readable?(path)
+  text = (System.read_file(path) or nil)
+  text.some?
+end
+
+p(readable?("/nowhere/at/all.pdx"))
+ages = {"tom" => 3}
+age = (ages["tom"] or nil)
+p(age)
+p((ages["rex"] or nil).nil?)
