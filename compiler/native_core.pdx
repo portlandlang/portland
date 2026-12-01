@@ -79,6 +79,14 @@ NATIVE_CORE_SOURCE = <<~PORTLAND
       shared
     end
 
+    def max
+      mutable best = nil
+      self.each do |element|
+        best = element if best.nil? || element > best
+      end
+      best
+    end
+
     def max_by
       mutable best = nil
       mutable best_key = nil
@@ -88,6 +96,14 @@ NATIVE_CORE_SOURCE = <<~PORTLAND
           best = element
           best_key = key
         end
+      end
+      best
+    end
+
+    def min
+      mutable best = nil
+      self.each do |element|
+        best = element if best.nil? || element < best
       end
       best
     end
