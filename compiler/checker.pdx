@@ -669,7 +669,8 @@ def check_closure_with(path, mutable checked, sharpen, load_path, core)
   # The core is loaded ahead of every program (ADR 0093), so what it
   # declares is in scope in every file, as a required file's would be.
   loaded = core or core_nodes
-  core_declared = declarations_of(core_declaring_nodes(loaded)).with(builtins: core_function_names(loaded))
+  core_written = declarations_of(core_declaring_nodes(loaded))
+  core_declared = core_written.with(builtins: core_function_names(loaded))
   mutable found = []
   files.each do |file|
     own = if entry.some? && file.path == entry.path then sharpened else [] end
@@ -823,7 +824,7 @@ def check_maybe_coverage(node, scope, mutable found)
   # them cover the present case, and arms that provably take one leave
   # the other, named.
   left_out = if inner == BooleanType.new then uncovered_booleans(patterns) else nil end
-  return found if left_out in []
+  return found if left_out.some? && left_out.empty?
   return noted(found, CoverageRefusal.new(missing: left_out.first), locate(node, scope)) if left_out.some? && left_out.length == 1
   noted(found, CoverageRefusal.new(missing: "the present case"), locate(node, scope))
 end
