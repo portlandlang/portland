@@ -8609,13 +8609,9 @@ impl<W: std::io::Write> Interpreter<W> {
             }
             // One trailing line ending comes off — `\r\n` as a unit, else one
             // `\n` or `\r` — and a string without one passes through whole.
+            // The rule is shared with the runtime's.
             (Value::String(text), "chomp", []) => {
-                let trimmed = text
-                    .strip_suffix("\r\n")
-                    .or_else(|| text.strip_suffix('\n'))
-                    .or_else(|| text.strip_suffix('\r'))
-                    .unwrap_or(text);
-                Value::String(trimmed.to_string())
+                Value::String(portland_ruby_rules::chomp(text).to_string())
             }
             // `chomp(separator)` (#343), Ruby's three readings: a line feed
             // asks what the bare form asks, an empty string takes every
@@ -8623,11 +8619,7 @@ impl<W: std::io::Write> Interpreter<W> {
             // where the string ends with it.
             (Value::String(text), "chomp", [Value::String(separator)]) => {
                 let trimmed = match separator.as_str() {
-                    "\n" => text
-                        .strip_suffix("\r\n")
-                        .or_else(|| text.strip_suffix('\n'))
-                        .or_else(|| text.strip_suffix('\r'))
-                        .unwrap_or(text),
+                    "\n" => portland_ruby_rules::chomp(text),
                     "" => {
                         let mut rest = text.as_str();
                         while let Some(shorter) = rest

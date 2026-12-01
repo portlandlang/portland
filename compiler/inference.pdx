@@ -105,6 +105,7 @@ NATIVE_LIBRARY = [
   LibraryRow.new(receiver: IntegerType.new, name: "to_s", taking: [IntegerType.new], answer: StringType.new, symbol: "portland_integer_to_s_base"),
   LibraryRow.new(receiver: StringType.new, name: "bytesize", taking: [], answer: IntegerType.new, symbol: "portland_string_bytesize"),
   LibraryRow.new(receiver: StringType.new, name: "chars", taking: [], answer: ArrayType.new(element: StringType.new), symbol: "portland_string_chars"),
+  LibraryRow.new(receiver: StringType.new, name: "chomp", taking: [], answer: StringType.new, symbol: "portland_string_chomp"),
   LibraryRow.new(receiver: StringType.new, name: "chop", taking: [], answer: StringType.new, symbol: "portland_string_chop"),
   LibraryRow.new(receiver: StringType.new, name: "chr", taking: [], answer: StringType.new, symbol: "portland_string_chr"),
   LibraryRow.new(receiver: StringType.new, name: "codepoints", taking: [], answer: ArrayType.new(element: IntegerType.new), symbol: "portland_string_codepoints"),

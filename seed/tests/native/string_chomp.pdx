@@ -1,0 +1,7 @@
+# `chomp` of a String (#560): without one line ending at its end, by the
+# rule the seed takes it off with.
+p("line\n".chomp)
+p("line\r\n".chomp)
+p("line\n\n".chomp)
+p("line".chomp)
+p("".chomp)

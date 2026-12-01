@@ -80,6 +80,16 @@ pub fn split(text: &str, separator: Option<&str>, limit: i64) -> Vec<String> {
     pieces
 }
 
+/// `String#chomp` by Ruby's rule: one trailing line ending comes off —
+/// `\r\n` as a unit, else one `\n` or `\r` — and a string without one
+/// passes through whole.
+pub fn chomp(text: &str) -> &str {
+    text.strip_suffix("\r\n")
+        .or_else(|| text.strip_suffix('\n'))
+        .or_else(|| text.strip_suffix('\r'))
+        .unwrap_or(text)
+}
+
 /// `String#lines` by Ruby's rule: each line with the newline that ends
 /// it, the last without one where the text does not end in one. An empty
 /// string has no lines.
@@ -293,6 +303,15 @@ mod tests {
         assert_eq!(split("a,b,c", Some(","), 2), ["a", "b,c"]);
         assert_eq!(split("ab", Some(""), 0), ["a", "b"]);
         assert!(split("", Some(","), 0).is_empty());
+    }
+
+    #[test]
+    fn chomp_takes_off_one_line_ending() {
+        assert_eq!(chomp("a\r\n"), "a");
+        assert_eq!(chomp("a\n\n"), "a\n");
+        assert_eq!(chomp("a\r"), "a");
+        assert_eq!(chomp("a"), "a");
+        assert_eq!(chomp(""), "");
     }
 
     #[test]
