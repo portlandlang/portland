@@ -1571,7 +1571,7 @@ def declared_globals(nodes)
     globals = with_bound(globals, node.name, synthesize_def_return(node, globals)) if node in DefNode
     # A top-level SCREAMING_CASE binding is a constant (ADR 0053): a def's
     # reach, so every def in the program reads it at its value's type.
-    globals = with_bound(globals, node.name, synthesize(node.value, globals)) if constant_declaration?(node)
+    globals = with_bound(globals, node.name, synthesize(node.value, globals)) if (node in AssignmentNode) && constant_declaration?(node)
     # A top-level `alias new old` (ADR 0039) is a second name for the def,
     # answering what the def answers — found by the corpus, where a tour
     # fixture's alias read as a name nothing defined (#98).
