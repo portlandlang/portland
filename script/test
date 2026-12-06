@@ -119,7 +119,7 @@ run_step() {
       exec cargo test --package portland-seed --quiet --test whole_suites
       ;;
     native-tools)
-      label "native tools — seed/tests/native_tools.rs: the linter, the parser, and the report built natively and held to the seed (minutes)"
+      label "native tools — seed/tests/native_tools.rs: the checker, the linter, the parser, and the report built natively and held to the seed (minutes)"
       cargo test --package portland-seed --quiet --test native_tools
       ;;
     *)
