@@ -3468,6 +3468,23 @@ fn flat_map_a_bare_yield_and_a_defined_to_ary_agree_on_both_oracles() {
     assert_both_oracles_refuse("defined_implicit_conversion.pdx", None, &cases);
 }
 
+/// A module body runs its statements where they are written, beside its
+/// declarations, on both oracles (#429): a call there is made, and a name
+/// nothing defines refuses.
+#[test]
+fn a_module_body_runs_its_statements_on_both_oracles() {
+    assert_both_print(
+        "module_body_statements.pdx",
+        "module Tools\n  puts \"in body\"\n  def helper = 1\nend\nputs Tools.helper\n",
+        "in body\n1\n",
+    );
+    let cases = [(
+        "module Other\n  nonesuch 1\nend\nputs 2\n",
+        "'nonesuch' is not defined",
+    )];
+    assert_both_oracles_refuse("module_body_undefined.pdx", None, &cases);
+}
+
 /// A string reads two values between brackets as its `slice` does, and a
 /// String pattern in either spelling answers the pattern or nil, on both
 /// oracles (#314).
