@@ -20,7 +20,7 @@ Ruby's Enumerable takes a pattern where Portland took only a block: `all?(1..3)`
 1. **A pattern argument matches the way a `when` clause would**: a range covers a number, anything else asks `==`. The eight methods take one on arrays, hashes (over their pairs), ranges, and Enumerable structs.
 1. **`grep(pattern)` is `select` under that rule, `grep(pattern) { }` is `filter_map`, and `grep_v` the complement.** `slice_before(pattern)` and `slice_after(pattern)` cut where the block forms would.
 1. **A pattern beside a block refuses**: `'all?' takes a pattern or a block, not both`, rather than letting one silently win, as Ruby's warning-then-pattern does.
-1. **A type name is not a pattern argument.** `all?(Integer)` has no value to pass, since a type is not a value here; `all? { it in Integer }` is the spelling. A regex pattern waits on [#74](https://github.com/portlandlang/portland/issues/74).
+1. **A type name is not a pattern argument.** `all?(Integer)` has no value to pass, since a type is not a value here; `all? { it in Integer }` is the spelling. A regex pattern waits on [#74](https://github.com/portlandlang/portland/issues/74). _Revised by [#403](https://github.com/portlandlang/portland/issues/403): since ADR 0074 a type is a value, so `grep(Integer)` ran and answered `[]`. A pattern argument now takes the whole `when` rule — a type, a set, and a struct defining `===` included — as this ADR's title says._
 
 ## Consequences
 
