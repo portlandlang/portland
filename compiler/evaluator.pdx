@@ -5102,7 +5102,11 @@ def register_in_namespace(statement, home, mutable bindings)
   # seed looks a case up across every declaration, since a bare `:paid`
   # says nothing about which vocabulary it came from.
   in EnumDefNode then register_enum(statement, declare(qualify(home, statement.name), bindings))
+  # Any other statement runs where it is written, from inside the
+  # namespace, as the seed runs a module body (#429): a call there is
+  # made, and a name nothing defines refuses.
   else
+    evaluate_statement(statement, [["__home__", "home", home]] + bindings)
     bindings
   end
 end
