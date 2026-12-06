@@ -1095,6 +1095,10 @@ def check_pattern(pattern, scope, mutable found)
     named = pattern.name.split("::").last or pattern.name
     if scope.traits.any? { it.name == named }
       found = noted(found, SentenceRefusal.new(words: "'in #{pattern.name}' names a trait, and no value is of a trait's type, so the arm would never match — name the structs that include #{pattern.name}"), locate(pattern, scope))
+    elsif !pattern.name.include?("::")
+      # A name nothing declares would match nothing, silently; it refuses
+      # as a bare name does (#406), where every name is in view.
+      found = check_defined(pattern.name, pattern, scope, found)
     end
     fields.each do |field|
       found = check_pattern(field.pattern, scope, found)

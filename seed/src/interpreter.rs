@@ -9622,6 +9622,15 @@ impl<W: std::io::Write> Interpreter<W> {
                 {
                     panic!("{}", trait_pattern_sentence(name));
                 }
+                // A name nothing declares would match nothing, silently, and
+                // a typo would make the arm dead; it refuses as a bare name
+                // does (#406, #98).
+                if Self::resolve(&self.module_path, name, &self.structs).is_none()
+                    && Self::resolve(&self.module_path, name, &self.traits).is_none()
+                    && Self::resolve(&self.module_path, name, &self.enums).is_none()
+                {
+                    panic!("'{name}' is not defined");
+                }
                 let Value::Struct {
                     fields,
                     name: struct_name,

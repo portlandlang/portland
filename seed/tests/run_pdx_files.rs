@@ -3263,6 +3263,24 @@ fn a_trait_name_as_a_pattern_refuses_on_both_oracles() {
     assert_both_oracles_refuse("trait_pattern.pdx", None, &cases);
 }
 
+/// A capitalized name nothing declares, as a `case/in` pattern, refuses on
+/// both oracles as a bare name does (#406), so a typo cannot make an arm
+/// dead; a struct, a builtin type, and an enum's name still match as
+/// before.
+#[test]
+fn an_undefined_name_as_a_pattern_refuses_on_both_oracles() {
+    let cases = [(
+        "x = 1\ncase x\nin Nonesuch then puts \"a\"\nelse puts \"b\"\nend\n",
+        "'Nonesuch' is not defined",
+    )];
+    assert_both_oracles_refuse("undefined_pattern.pdx", None, &cases);
+    assert_both_print(
+        "declared_patterns.pdx",
+        "struct Cat\n  name\nend\ncase Cat.new(name: \"t\")\nin Cat then puts \"cat\"\nelse puts \"b\"\nend\ncase 1\nin Integer then puts \"int\"\nelse puts \"b\"\nend\n",
+        "cat\nint\n",
+    );
+}
+
 /// `begin`, `end`, and `offset` on a match refuse a negative index in
 /// Ruby's words on both oracles (#392); `[]` still counts one back.
 #[test]
