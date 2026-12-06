@@ -1,5 +1,5 @@
 //! The compiler's tools built natively and held to the seed (#600): the
-//! linter, the parser, and the report, each compiled from scratch and run
+//! checker, the linter, the parser, and the report, each compiled from scratch and run
 //! beside the seed running the same file.
 //!
 //! Each build is minutes of the seed working out the front end's types,
@@ -9,14 +9,16 @@
 
 use std::process::Command;
 
-/// The build builds itself (#709): `build.pdx`, which is the checker,
-/// pinning, lowering, and the LLVM writer, compiled and handed a program,
-/// writes the LLVM text the seed writes running the same file, byte for
-/// byte, and leaves with the same status.
+/// The checker builds natively (#591): `check.pdx`, which is the
+/// compiler's lexer, parser, inference, and checker, compiled and run,
+/// says what the seed says running the same file. Over the compiler's own
+/// source and the fixtures, which pass, in one run as the whole-suite test
+/// runs them, and over programs it refuses, where the two refuse with the
+/// same sentence and the same status.
 #[test]
-fn the_build_built_natively_writes_what_the_seed_writes() {
+fn the_checker_built_natively_checks_as_the_seed_does() {
     let root = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
-    let program = format!("{root}/compiler/build.pdx");
+    let program = format!("{root}/compiler/check.pdx");
     let built = Command::new(format!("{root}/script/build"))
         .arg(&program)
         .env("PDX", env!("CARGO_BIN_EXE_pdx"))
@@ -24,46 +26,82 @@ fn the_build_built_natively_writes_what_the_seed_writes() {
         .expect("failed to run script/build");
     assert!(
         built.status.success(),
-        "build.pdx should build: {}",
+        "check.pdx should build: {}",
         String::from_utf8_lossy(&built.stderr)
     );
     let binary = String::from_utf8(built.stdout).unwrap().trim().to_string();
 
-    let directory = std::env::temp_dir().join("native_build_probe");
+    let mut clean: Vec<_> = [
+        format!("{root}/compiler"),
+        format!("{root}/seed/tests/fixtures"),
+    ]
+    .iter()
+    .flat_map(|directory| std::fs::read_dir(directory).unwrap())
+    .map(|entry| entry.unwrap().path())
+    .filter(|path| path.extension().is_some_and(|extension| extension == "pdx"))
+    .collect();
+    clean.sort();
+
+    let directory = std::env::temp_dir().join("native_check_probe");
     std::fs::create_dir_all(&directory).unwrap();
-    for name in [
-        "fib",
-        "blocks",
-        "structs",
-        "maybes",
-        "hashes",
-        "string_building",
-    ] {
-        let fixture = format!("{root}/seed/tests/native/{name}.pdx");
-        let seed_text = directory.join(format!("{name}.seed.ll"));
-        let native_text = directory.join(format!("{name}.native.ll"));
+    let refused = [
+        (
+            "undefined.pdx",
+            "def broken = undefined_thing\nputs broken\n",
+        ),
+        ("operator.pdx", "puts 1 + \"one\"\n"),
+        (
+            "pattern.pdx",
+            "case 1\nin Nonesuch then puts \"no\"\nelse puts \"yes\"\nend\n",
+        ),
+        ("order.pdx", "puts later\n\ndef later = 1\n"),
+    ];
+    let mut runs: Vec<Vec<std::path::PathBuf>> = vec![clean];
+    for (name, source) in refused {
+        let path = directory.join(name);
+        std::fs::write(&path, source).unwrap();
+        runs.push(vec![path]);
+    }
+
+    for files in runs {
         let seed = Command::new(env!("CARGO_BIN_EXE_pdx"))
             .arg(&program)
-            .arg(&fixture)
-            .arg(&seed_text)
+            .args(&files)
             .output()
             .expect("failed to run pdx");
         let native = Command::new(&binary)
-            .arg(&fixture)
-            .arg(&native_text)
+            .args(&files)
             .output()
-            .expect("failed to run the native build");
+            .expect("failed to run the native checker");
+        assert_eq!(
+            String::from_utf8_lossy(&native.stdout),
+            String::from_utf8_lossy(&seed.stdout),
+            "the native checker says differently over {files:?}"
+        );
         assert_eq!(
             native.status.code(),
             seed.status.code(),
-            "the native build leaves differently over {name}: {}",
-            String::from_utf8_lossy(&native.stderr)
+            "the native checker leaves differently over {files:?}"
         );
-        assert!(
-            std::fs::read(&native_text).unwrap() == std::fs::read(&seed_text).unwrap(),
-            "the native build writes differently over {name}"
+        assert_eq!(
+            String::from_utf8_lossy(&native.stderr).trim_end(),
+            seed_refusal(&String::from_utf8_lossy(&seed.stderr)),
+            "the native checker refuses differently over {files:?}"
         );
     }
+}
+
+/// What a seed run refused with: the lines its panic wrote, between the
+/// line that says where and the note about backtraces. Empty where it
+/// did not refuse.
+fn seed_refusal(stderr: &str) -> String {
+    stderr
+        .lines()
+        .skip_while(|line| !line.contains("panicked at"))
+        .skip(1)
+        .take_while(|line| !line.starts_with("note: run with"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// The linter builds natively (#572, #511): `lint.pdx`, which is the
@@ -244,6 +282,62 @@ fn the_report_built_natively_reads_back_what_the_seed_does() {
         assert!(
             native.stdout == seed.stdout,
             "the native report differs from the seed's for {concern:?}"
+        );
+    }
+}
+/// The build builds itself (#709): `build.pdx`, which is the checker,
+/// pinning, lowering, and the LLVM writer, compiled and handed a program,
+/// writes the LLVM text the seed writes running the same file, byte for
+/// byte, and leaves with the same status.
+#[test]
+fn the_build_built_natively_writes_what_the_seed_writes() {
+    let root = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
+    let program = format!("{root}/compiler/build.pdx");
+    let built = Command::new(format!("{root}/script/build"))
+        .arg(&program)
+        .env("PDX", env!("CARGO_BIN_EXE_pdx"))
+        .output()
+        .expect("failed to run script/build");
+    assert!(
+        built.status.success(),
+        "build.pdx should build: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let binary = String::from_utf8(built.stdout).unwrap().trim().to_string();
+
+    let directory = std::env::temp_dir().join("native_build_probe");
+    std::fs::create_dir_all(&directory).unwrap();
+    for name in [
+        "fib",
+        "blocks",
+        "structs",
+        "maybes",
+        "hashes",
+        "string_building",
+    ] {
+        let fixture = format!("{root}/seed/tests/native/{name}.pdx");
+        let seed_text = directory.join(format!("{name}.seed.ll"));
+        let native_text = directory.join(format!("{name}.native.ll"));
+        let seed = Command::new(env!("CARGO_BIN_EXE_pdx"))
+            .arg(&program)
+            .arg(&fixture)
+            .arg(&seed_text)
+            .output()
+            .expect("failed to run pdx");
+        let native = Command::new(&binary)
+            .arg(&fixture)
+            .arg(&native_text)
+            .output()
+            .expect("failed to run the native build");
+        assert_eq!(
+            native.status.code(),
+            seed.status.code(),
+            "the native build leaves differently over {name}: {}",
+            String::from_utf8_lossy(&native.stderr)
+        );
+        assert!(
+            std::fs::read(&native_text).unwrap() == std::fs::read(&seed_text).unwrap(),
+            "the native build writes differently over {name}"
         );
     }
 }
