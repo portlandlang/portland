@@ -1078,6 +1078,18 @@ def lower_system(node, bindings, context, root)
     refuse_native("System.core_source of #{with_article(named.type)}", node) unless named.type == StringType.new
     return IntermediateSystem.new(type: StringType.new, name: "core_source", arguments: [named])
   end
+  if node.name == "monotonic_time" && node.arguments.empty?
+    return IntermediateSystem.new(type: IntegerType.new, name: "monotonic_time", arguments: [])
+  end
+  # A write answers what it wrote or a failure, and a failure is unbuilt,
+  # so it builds only as a statement, where no one reads the answer and
+  # a write that fails is passed over, as the seed passes it over (#709).
+  if (node.name == "write_file" && node.arguments.length == 2) || (node.name == "write_standard_error" && node.arguments.length == 1)
+    refuse_native("System.#{node.name} read for its value — it answers a failure where it cannot write, and a failure", node) unless root == "statement"
+    handed = node.arguments.map { lower_value(it, bindings, context) }
+    handed.each { refuse_native("System.#{node.name} of #{with_article(it.type)}", node) unless it.type == StringType.new }
+    return IntermediateSystem.new(type: NOTHING, name: node.name, arguments: handed)
+  end
   refuse_native("System.#{node.name}", node)
 end
 
