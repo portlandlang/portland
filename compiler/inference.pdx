@@ -1,7 +1,7 @@
 # Stage 1, act four: inference — increments 3a and 3b of #9 (ADR 0040).
 #
 # A library: require_relative "inference", then infer_program(nodes) answers
-# [name, type] pairs for the program's top-level bindings, and
+# a NamedType for each of the program's top-level bindings, and
 # infer_methods(nodes) the same for its top-level defs' return types (3b).
 # Synthesis only — types are read off literals, locals, operators, builtin
 # results, def bodies, and block bodies with parameters bound from their
@@ -165,6 +165,19 @@ struct Bindings
   far
 end
 
+# A top-level def's parameters as the inference dump writes them (ADR
+# 0048, #712): a ParameterEntry each.
+struct DefContract
+  name
+  parameters
+end
+
+# A name and its type, as the inference dump writes one (#712).
+struct NamedType
+  name
+  type
+end
+
 # A value that is one of several structs, taken as the one named (#572):
 # no source spells it. It stands where the receiver did, as the first
 # argument of that struct's method, in the arm of a call that runs only
@@ -190,6 +203,13 @@ struct OpenedNode
   value
   name
   line
+end
+
+# A parameter and its entry (ADR 0048): its default's type, or the
+# demands its def's body makes of it.
+struct ParameterEntry
+  entry
+  name
 end
 
 def accumulator_type(argument_types)
@@ -1089,15 +1109,15 @@ def holds_unknown?(type)
   end
 end
 
-# Each top-level def's parameters, as [name, entry] pairs — an entry is a
+# Each top-level def's parameters, a DefContract each, whose entries are a
 # type where a default gives one, or a NeedsEntry.
 def infer_contracts(nodes)
   types = scan_program(nodes)
   mutable contracts = []
   nodes.each do |node|
     next unless node in DefNode
-    entries = node.parameters.map { [it.name, parameter_entry(it, node.body, types)] }
-    contracts << [node.name, entries]
+    entries = node.parameters.map { ParameterEntry.new(entry: parameter_entry(it, node.body, types), name: it.name) }
+    contracts << DefContract.new(name: node.name, parameters: entries)
   end
   contracts
 end
@@ -1106,7 +1126,7 @@ def infer_methods(nodes)
   ordered_pairs(nodes, scan_program(nodes), "def")
 end
 
-# The entry points: [name, type] pairs in first-appearance order — the
+# The entry points: a NamedType each, in first-appearance order — the
 # program's top-level bindings, and (3b) its top-level defs' return types.
 # One scan feeds both. A method's name can share the list with the locals
 # because the no-shadow rule already promises a name is never both.
@@ -1503,7 +1523,7 @@ def ordered_pairs(nodes, types, kind)
     next unless node.kind == kind
     next if seen.include?(node.name)
     seen << node.name
-    ordered << [node.name, binding_type(types, node.name)]
+    ordered << NamedType.new(name: node.name, type: binding_type(types, node.name))
   end
   ordered
 end

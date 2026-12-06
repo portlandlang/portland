@@ -16,21 +16,22 @@ require_relative "refusals"
 path = System.arguments.first or panic "types.pdx: needs a file to infer"
 source = System.read_file(path) or panic "types.pdx: cannot read #{path}"
 nodes = parse_program(lex(source))
-infer_program(nodes).each do |pair|
-  puts "#{pair.first}: #{render_type(type_at(pair, 1))}"
+infer_program(nodes).each do |named|
+  puts "#{named.name}: #{render_type(named.type)}"
 end
 # One def line per name, first appearance winning as infer_methods does,
 # its parameters in parens with their contracts (ADR 0048) and its return.
 returns = infer_methods(nodes)
 mutable printed = []
 infer_contracts(nodes).each do |contract|
-  name = contract.first
+  name = contract.name
   next if printed.include?(name)
   printed << name
-  found = returns.find { it[0] == name }
-  computed = render_type(type_at(found, 1))
+  # Every def has its answer among them, read off the same scan.
+  found = returns.find { it.name == name } or panic "types.pdx: def #{name} has no answer"
+  computed = render_type(found.type)
   written = annotation_for(source, name)
-  signature = "def #{name}#{render_parameters(type_at(contract, 1))}"
+  signature = "def #{name}#{render_parameters(contract.parameters)}"
   if written.nil? || written == computed
     puts "#{signature} # -> #{computed}"
   else
