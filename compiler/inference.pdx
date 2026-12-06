@@ -346,7 +346,9 @@ def assigned_names_in(node)
       found += assigned_names_in(line) unless line in TaskLineNode
     end
     found
-  in ReturnNode(value:) then assigned_names_in_body([value])
+  # A `return` with no value names nothing. Its value is read on its own,
+  # not as `[value]`: natively an array holds no maybe (#693).
+  in ReturnNode(value:) then value.nil? ? [] : assigned_names_in(value)
   in CallNode(arguments:, block:) then assigned_names_in_body(arguments) + assigned_names_in_block(block)
   in MethodCallNode(receiver:, arguments:, block:)
     assigned_names_in(receiver) + assigned_names_in_body(arguments) + assigned_names_in_block(block)
