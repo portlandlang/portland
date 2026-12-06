@@ -1,0 +1,30 @@
+# An `in` test for a builtin type's name is settled by the type the value
+# holds (#709), so in a combination where it is false the arm is never
+# built, and an arm that would hand on the wrong type is never pinned.
+struct Layer
+  near
+end
+
+def counted(held)
+  return held.length if held in Hash
+  return held.length if held in Array
+  return held if held in Integer
+  0
+end
+
+def layer_of(names) = Layer.new(near: names)
+
+def layered(types)
+  return layer_of(types) if types in Hash
+  layer_of({"none" => 0})
+end
+
+def nothing_yet = []
+
+puts counted({"a" => 1})
+puts counted([1, 2])
+puts counted(nothing_yet)
+puts counted(7)
+puts counted("text")
+puts layered({"a" => 1, "b" => 2}).near.length
+puts layered(nothing_yet).near.length
