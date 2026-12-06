@@ -1100,6 +1100,10 @@ def check_pattern(pattern, scope, mutable found)
       # as a bare name does (#406), where every name is in view.
       found = check_defined(pattern.name, pattern, scope, found)
     end
+    # So is an enum's (#698): its cases carry no enum at run time.
+    if scope.enums.any? { it.owner == named }
+      found = noted(found, SentenceRefusal.new(words: "'in #{pattern.name}' names an enum, and its cases carry no type at run time, so the arm would never match — name the cases, as in :first | :second"), locate(pattern, scope))
+    end
     fields.each do |field|
       found = check_pattern(field.pattern, scope, found)
     end
