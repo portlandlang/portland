@@ -615,6 +615,15 @@ def builtin_type_function?(node, types)
   answered == UnknownType.new || answered == ClassType.new(name: receiver.name)
 end
 
+# Whether the type's builtin of that name takes a block (`map/0&`) —
+# takes one, not needs one: `count/0-1&` counts without.
+def builtin_yields?(type, name)
+  table = builtin_table(type)
+  return false if table.nil?
+  entry = table.find { entry_name(it) == name }
+  entry.some? && entry.end_with?("&")
+end
+
 def call_answer(receiver, node, types)
   return synthesize_block_call(node, receiver, types) if node.block.some?
   name = node.name
