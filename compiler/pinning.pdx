@@ -471,8 +471,14 @@ def field_conflicts(calls)
   made_fields(calls).each do |made|
     types = unique_types(type_at(made, 1).select { concrete?(it) })
     next unless types.length > 1 && joined_field(types).nil?
-    other = types.find { joined_field([types[0], it]).nil? } or types[1]
-    sentences << "#{made[0]} is #{with_article(types[0])} where one is made and #{with_article(other)} where another is"
+    # The two that make no one type, where two do (#709): nil joins with
+    # each, so the first type alone may not be one of them.
+    clash = types.flat_map { |first| types.map { [first, it] } }.find { joined_field(it).nil? }
+    if clash.nil?
+      sentences << "#{made[0]} is #{types.map { with_article(it) }.join(", ")} where it is made, which make no one type"
+    else
+      sentences << "#{made[0]} is #{with_article(clash[0])} where one is made and #{with_article(type_at(clash, 1))} where another is"
+    end
   end
   sentences
 end

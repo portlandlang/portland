@@ -1796,6 +1796,12 @@ fn portland_intermediate_refuses_what_the_native_slice_does_not_hold() {
             "struct Pair\n  left\n  right\nend\nfirst = Pair.new(left: 1, right: 2)\nsecond = Pair.new(left: \"one\", right: 2)\np(first)\n",
             "the native build gives each field of a struct one type — Pair.left is an Integer where one is made and a String where another is (#532)".to_string(),
         ),
+        // Nil joins with each type, so the sentence names the two that
+        // make no one type, not nil beside one of them (#709).
+        (
+            "struct Layer\n  near\nend\n\nstruct Box\n  value\nend\n\nempty = Box.new(value: nil)\nlayered = Box.new(value: Layer.new(near: 1))\nkeyed = Box.new(value: {\"a\" => 1})\nputs empty.value.nil?\n",
+            "the native build gives each field of a struct one type — Box.value is a Layer where one is made and a {String => Integer} where another is (#532)".to_string(),
+        ),
         (
             "struct Pair\n  left\n  right\nend\nfirst = Pair.new(left: 1)\n",
             format!("{compiles} — Pair.new without right on line 5 is unbuilt (#443)"),
