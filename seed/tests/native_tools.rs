@@ -9,6 +9,63 @@
 
 use std::process::Command;
 
+/// The build builds itself (#709): `build.pdx`, which is the checker,
+/// pinning, lowering, and the LLVM writer, compiled and handed a program,
+/// writes the LLVM text the seed writes running the same file, byte for
+/// byte, and leaves with the same status.
+#[test]
+fn the_build_built_natively_writes_what_the_seed_writes() {
+    let root = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
+    let program = format!("{root}/compiler/build.pdx");
+    let built = Command::new(format!("{root}/script/build"))
+        .arg(&program)
+        .env("PDX", env!("CARGO_BIN_EXE_pdx"))
+        .output()
+        .expect("failed to run script/build");
+    assert!(
+        built.status.success(),
+        "build.pdx should build: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let binary = String::from_utf8(built.stdout).unwrap().trim().to_string();
+
+    let directory = std::env::temp_dir().join("native_build_probe");
+    std::fs::create_dir_all(&directory).unwrap();
+    for name in [
+        "fib",
+        "blocks",
+        "structs",
+        "maybes",
+        "hashes",
+        "string_building",
+    ] {
+        let fixture = format!("{root}/seed/tests/native/{name}.pdx");
+        let seed_text = directory.join(format!("{name}.seed.ll"));
+        let native_text = directory.join(format!("{name}.native.ll"));
+        let seed = Command::new(env!("CARGO_BIN_EXE_pdx"))
+            .arg(&program)
+            .arg(&fixture)
+            .arg(&seed_text)
+            .output()
+            .expect("failed to run pdx");
+        let native = Command::new(&binary)
+            .arg(&fixture)
+            .arg(&native_text)
+            .output()
+            .expect("failed to run the native build");
+        assert_eq!(
+            native.status.code(),
+            seed.status.code(),
+            "the native build leaves differently over {name}: {}",
+            String::from_utf8_lossy(&native.stderr)
+        );
+        assert!(
+            std::fs::read(&native_text).unwrap() == std::fs::read(&seed_text).unwrap(),
+            "the native build writes differently over {name}"
+        );
+    }
+}
+
 /// The linter builds natively (#572, #511): `lint.pdx`, which is the
 /// compiler's lexer, its parser, the tree walk, and the rules, compiled
 /// and run, says what the seed says running the same file. Over the
