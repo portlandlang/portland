@@ -1964,6 +1964,14 @@ fn strippable(character: char) -> bool {
     portland_ruby_rules::strippable(character)
 }
 
+/// An enum named where a pattern goes (#698): its cases are values with
+/// no enum name about them at run time, so the arm could never match.
+fn enum_pattern_sentence(name: &str) -> String {
+    format!(
+        "'in {name}' names an enum, and its cases carry no type at run time, so the arm would never match — name the cases, as in :first | :second"
+    )
+}
+
 /// A trait named where a pattern goes (#300): no value is of a trait's
 /// type, so the arm could never match.
 fn trait_pattern_sentence(name: &str) -> String {
@@ -9621,6 +9629,13 @@ impl<W: std::io::Write> Interpreter<W> {
                     && Self::resolve(&self.module_path, name, &self.traits).is_some()
                 {
                     panic!("{}", trait_pattern_sentence(name));
+                }
+                // So is an enum's (#698): its cases do not say which enum
+                // they belong to.
+                if Self::resolve(&self.module_path, name, &self.structs).is_none()
+                    && Self::resolve(&self.module_path, name, &self.enums).is_some()
+                {
+                    panic!("{}", enum_pattern_sentence(name));
                 }
                 // A name nothing declares would match nothing, silently, and
                 // a typo would make the arm dead; it refuses as a bare name

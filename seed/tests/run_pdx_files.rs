@@ -3265,8 +3265,7 @@ fn a_trait_name_as_a_pattern_refuses_on_both_oracles() {
 
 /// A capitalized name nothing declares, as a `case/in` pattern, refuses on
 /// both oracles as a bare name does (#406), so a typo cannot make an arm
-/// dead; a struct, a builtin type, and an enum's name still match as
-/// before.
+/// dead; a struct and a builtin type still match as before.
 #[test]
 fn an_undefined_name_as_a_pattern_refuses_on_both_oracles() {
     let cases = [(
@@ -3279,6 +3278,17 @@ fn an_undefined_name_as_a_pattern_refuses_on_both_oracles() {
         "struct Cat\n  name\nend\ncase Cat.new(name: \"t\")\nin Cat then puts \"cat\"\nelse puts \"b\"\nend\ncase 1\nin Integer then puts \"int\"\nelse puts \"b\"\nend\n",
         "cat\nint\n",
     );
+}
+
+/// An enum's name in a `case/in` pattern refuses on both oracles (#698):
+/// its cases carry no enum at run time, so the arm could only ever miss.
+#[test]
+fn an_enum_name_as_a_pattern_refuses_on_both_oracles() {
+    let cases = [(
+        "enum Status\n  :paid\nend\ncase :paid\nin Status then puts \"enum\"\nelse puts \"no\"\nend\n",
+        "'in Status' names an enum, and its cases carry no type at run time, so the arm would never match — name the cases, as in :first | :second",
+    )];
+    assert_both_oracles_refuse("enum_pattern.pdx", None, &cases);
 }
 
 /// `begin`, `end`, and `offset` on a match refuse a negative index in
