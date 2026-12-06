@@ -3291,6 +3291,18 @@ fn an_enum_name_as_a_pattern_refuses_on_both_oracles() {
     assert_both_oracles_refuse("enum_pattern.pdx", None, &cases);
 }
 
+/// A comparator block over a hash is handed two pairs, on both oracles
+/// (#633): the hosted checker read them as one pair's key and value and
+/// refused `<=>` between a Symbol and an Integer.
+#[test]
+fn a_hash_comparator_is_handed_two_pairs_on_both_oracles() {
+    assert_both_print(
+        "hash_comparators.pdx",
+        "counts = { a: 1, b: 2 }\np(counts.max { |left, right| left <=> right })\np(counts.min { |left, right| left <=> right })\np(counts.minmax { |left, right| left <=> right })\np(counts.sort { |left, right| right <=> left })\n",
+        "[:b, 2]\n[:a, 1]\n[[:a, 1], [:b, 2]]\n[[:b, 2], [:a, 1]]\n",
+    );
+}
+
 /// `begin`, `end`, and `offset` on a match refuse a negative index in
 /// Ruby's words on both oracles (#392); `[]` still counts one back.
 #[test]

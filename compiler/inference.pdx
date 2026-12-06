@@ -499,6 +499,9 @@ def block_parameter_type(receiver, index, name, argument_types, parameter_count:
     return UnknownType.new
   end
   if receiver in HashType
+    # A comparator is handed two pairs, not one pair's key and value
+    # (#633), and a pair has no type of its own here, so neither is known.
+    return UnknownType.new if %w[max min minmax sort].include?(name)
     # `each_value` and `transform_values` hand the value alone (#105).
     return receiver.value if index == 0 && (name == "each_value" || name == "transform_values")
     return receiver.key if index == 0
