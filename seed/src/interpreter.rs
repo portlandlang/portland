@@ -8248,15 +8248,17 @@ impl<W: std::io::Write> Interpreter<W> {
             // not a string refuses in Ruby's words.
             (Value::String(text), "end_with?", suffixes) => {
                 Value::Boolean(suffixes.iter().any(|suffix| match suffix {
-                    Value::String(suffix) => text.ends_with(suffix.as_str()),
+                    Value::String(suffix) => portland_ruby_rules::ends_with(text, suffix),
                     other => panic!(
                         "no implicit conversion of {} into String",
                         other.type_name()
                     ),
                 }))
             }
+            // Canonical search (ADR 0038, #355): the bytes, or the canonical
+            // text, as the rule shared with the runtime says.
             (Value::String(text), "include?", [Value::String(needle)]) => {
-                Value::Boolean(text.contains(needle))
+                Value::Boolean(portland_ruby_rules::contains(text, needle))
             }
             (Value::String(text), "length" | "size", []) => {
                 Value::Integer(text.graphemes(true).count() as i64)
@@ -8303,7 +8305,7 @@ impl<W: std::io::Write> Interpreter<W> {
             }
             (Value::String(text), "start_with?", prefixes) => {
                 Value::Boolean(prefixes.iter().any(|prefix| match prefix {
-                    Value::String(prefix) => text.starts_with(prefix.as_str()),
+                    Value::String(prefix) => portland_ruby_rules::starts_with(text, prefix),
                     other => panic!(
                         "no implicit conversion of {} into String",
                         other.type_name()
@@ -8678,11 +8680,10 @@ impl<W: std::io::Write> Interpreter<W> {
             ),
             // Where a substring starts — a maybe, counted in characters the
             // way `length` counts them.
-            (Value::String(text), "index", [Value::String(needle)]) => text
-                .find(needle.as_str())
-                .map_or(Value::Nil, |byte_position| {
-                    Value::Integer(text[..byte_position].graphemes(true).count() as i64)
-                }),
+            (Value::String(text), "index", [Value::String(needle)]) => {
+                portland_ruby_rules::find(text, needle)
+                    .map_or(Value::Nil, |position| Value::Integer(position as i64))
+            }
             // From a start position, counted in characters and from the end
             // when negative, as the Regexp form reads one (#316); a position
             // outside the string finds nothing.

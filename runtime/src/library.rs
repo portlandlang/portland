@@ -241,10 +241,11 @@ pub unsafe extern "C" fn portland_string_end_with(
     text: *const StringBlock,
     suffix: *const StringBlock,
 ) -> bool {
-    unsafe { text_of(text).ends_with(text_of(suffix)) }
+    unsafe { portland_ruby_rules::ends_with(text_of(text), text_of(suffix)) }
 }
 
-/// `text.include?(needle)`.
+/// `text.include?(needle)`: the needle's bytes, or its canonical text, by
+/// the seed's rule (#355).
 ///
 /// # Safety
 /// Both point at live Strings, whose bytes are UTF-8.
@@ -253,7 +254,7 @@ pub unsafe extern "C" fn portland_string_include(
     text: *const StringBlock,
     needle: *const StringBlock,
 ) -> bool {
-    unsafe { text_of(text).contains(text_of(needle)) }
+    unsafe { portland_ruby_rules::contains(text_of(text), text_of(needle)) }
 }
 
 /// `text.index(needle)`: how many characters come before the first place
@@ -268,10 +269,8 @@ pub unsafe extern "C" fn portland_string_index(
     needle: *const StringBlock,
 ) -> i64 {
     unsafe {
-        let text = text_of(text);
-        text.find(text_of(needle)).map_or(i64::MIN, |position| {
-            text[..position].graphemes(true).count() as i64
-        })
+        portland_ruby_rules::find(text_of(text), text_of(needle))
+            .map_or(i64::MIN, |position| position as i64)
     }
 }
 
@@ -347,7 +346,7 @@ pub unsafe extern "C" fn portland_string_start_with(
     text: *const StringBlock,
     prefix: *const StringBlock,
 ) -> bool {
-    unsafe { text_of(text).starts_with(text_of(prefix)) }
+    unsafe { portland_ruby_rules::starts_with(text_of(text), text_of(prefix)) }
 }
 
 /// `text.strip`: without the whitespace and the NULs at either end.

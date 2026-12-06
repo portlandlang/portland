@@ -16,4 +16,5 @@ publish = false
 doctest = false
 
 [dependencies]
+unicode-normalization = { workspace = true }
 unicode-segmentation = { workspace = true }

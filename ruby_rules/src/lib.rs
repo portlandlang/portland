@@ -10,7 +10,66 @@
 //! caller refuses in its own way: the seed panics, and the runtime
 //! leaves as a native program does.
 
+use unicode_normalization::UnicodeNormalization;
 use unicode_segmentation::UnicodeSegmentation;
+
+// Canonical search (ADR 0038, #355): a string is found in another where
+// its bytes are, as before, and also where its canonical text is — a
+// decomposed `é` finds a composed one. Only in the forgiving direction:
+// a byte match is never lost, so a needle that is part of a character
+// (`e` in a decomposed `é`) still finds what it found.
+
+/// `String#include?`: the needle's bytes, or its canonical text, inside.
+pub fn contains(text: &str, needle: &str) -> bool {
+    text.contains(needle)
+        || (!both_composed(text, needle) && composed(text).contains(&composed(needle)))
+}
+
+/// `String#end_with?`: the bytes, or the canonical text, at the end.
+pub fn ends_with(text: &str, suffix: &str) -> bool {
+    text.ends_with(suffix)
+        || (!both_composed(text, suffix) && composed(text).ends_with(&composed(suffix)))
+}
+
+/// `String#index`: how many characters come before the first place the
+/// needle's bytes or its canonical text are. Canonically equivalent
+/// strings break into characters at the same places, so a position in
+/// the composed text is the same count in the text as written.
+pub fn find(text: &str, needle: &str) -> Option<usize> {
+    let by_bytes = text
+        .find(needle)
+        .map(|position| text[..position].graphemes(true).count());
+    if both_composed(text, needle) {
+        return by_bytes;
+    }
+    let whole = composed(text);
+    let by_canon = whole
+        .find(&composed(needle))
+        .map(|position| whole[..position].graphemes(true).count());
+    match (by_bytes, by_canon) {
+        (Some(bytes), Some(canon)) => Some(bytes.min(canon)),
+        (found, None) | (None, found) => found,
+    }
+}
+
+/// `String#start_with?`: the bytes, or the canonical text, at the start.
+pub fn starts_with(text: &str, prefix: &str) -> bool {
+    text.starts_with(prefix)
+        || (!both_composed(text, prefix) && composed(text).starts_with(&composed(prefix)))
+}
+
+/// Whether both are already in canonical composed form, where a canonical
+/// search finds only what the bytes do — most text, ASCII all of it — so
+/// nothing is composed for them.
+fn both_composed(text: &str, needle: &str) -> bool {
+    unicode_normalization::is_nfc(text) && unicode_normalization::is_nfc(needle)
+}
+
+/// Text in its canonical composed form (NFC), which canonical equality
+/// compares by.
+fn composed(text: &str) -> String {
+    text.nfc().collect()
+}
 
 /// `String#split` by Ruby's rules (#142), each checked against Ruby 4.0.9:
 /// no separator or a single space splits on runs of whitespace, leading
@@ -320,6 +379,23 @@ mod tests {
         assert_eq!(lines("a\r\nb"), ["a\r\n", "b"]);
         assert_eq!(lines("\n\n"), ["\n", "\n"]);
         assert!(lines("").is_empty());
+    }
+
+    #[test]
+    fn search_finds_bytes_and_canonical_text() {
+        let composed = "caf\u{e9}";
+        let decomposed = "cafe\u{301}";
+        assert!(contains(composed, decomposed));
+        assert!(contains(decomposed, composed));
+        assert!(contains(decomposed, "e"));
+        assert!(!contains(composed, "e"));
+        assert_eq!(find(composed, "\u{e9}"), Some(3));
+        assert_eq!(find(decomposed, "\u{e9}"), Some(3));
+        assert_eq!(find("x\u{e9}y", "e\u{301}y"), Some(1));
+        assert_eq!(find(composed, "z"), None);
+        assert!(starts_with("e\u{301}t\u{e9}", "\u{e9}"));
+        assert!(ends_with("\u{e9}t\u{e9}", "te\u{301}"));
+        assert!(!ends_with("\u{e9}t", "e"));
     }
 
     #[test]

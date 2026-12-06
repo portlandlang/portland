@@ -97,6 +97,7 @@ version = "0.0.0"
 name = "portland-ruby-rules"
 version = "0.0.0"
 dependencies = [
+ "unicode-normalization",
  "unicode-segmentation",
 ]
 

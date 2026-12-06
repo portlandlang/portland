@@ -1,0 +1,15 @@
+# A string is found in another by its bytes or by its canonical text
+# (ADR 0038, #355): a decomposed é finds a composed one. A byte match is
+# never lost, so `e` is still found in a decomposed é.
+composed = "café"
+decomposed = "café"
+p(composed == decomposed)
+p(composed.include?(decomposed))
+p(decomposed.include?(composed))
+p(decomposed.include?("e"))
+p(composed.include?("e"))
+p(decomposed.index("é"))
+p(composed.start_with?("cafe"))
+p(composed.end_with?("é"))
+p("plain".include?("lai"))
+p("plain".index("z"))
