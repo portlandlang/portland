@@ -354,8 +354,10 @@ def character_list(value)
   panic("no implicit conversion of #{value_type_label(value)} into String")
 end
 
+# A guest block declares a fixed count (ADR 0057): it is handed at least
+# that many values, the seed's sentence otherwise. An `it` block counts
+# too, now that its parameter is read per frame (#353).
 def check_block_count(parameters, given)
-  return if parameters == ["it"]
   return unless parameters.length > given
   expected = parameters.length.to_s
   panic("block expects #{expected} #{arguments_word(expected)}, got #{given}")

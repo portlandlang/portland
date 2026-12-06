@@ -3315,6 +3315,33 @@ fn a_pattern_argument_takes_the_whole_when_rule_on_both_oracles() {
     );
 }
 
+/// A nested `it` is read per frame on both oracles (#353): an `it` inside a
+/// block handed on is that block's, a body reading its own `it` beside a
+/// nested one refuses, and a bare `yield` to an `it` block is counted.
+#[test]
+fn a_nested_it_is_read_per_frame_on_both_oracles() {
+    assert_both_print(
+        "nested_it.pdx",
+        "[1].each { [2].each { p it } }\n[1].each { [2].each { p \"#{it}\" } }\n[1].each do\n  [2].each { p it }\nend\n",
+        "2\n\"2\"\n2\n",
+    );
+    let cases = [
+        (
+            "[1].each { p it; [2].each { p it } }\n",
+            "`it` is already a nested block's parameter — name your parameters",
+        ),
+        (
+            "p([[1, 2]].map { it.map { it * 2 } })\n",
+            "`it` is already a nested block's parameter — name your parameters",
+        ),
+        (
+            "def go\n  yield\nend\ngo { p it }\n",
+            "block expects 1 argument, got 0",
+        ),
+    ];
+    assert_both_oracles_refuse("nested_it_refusal.pdx", None, &cases);
+}
+
 /// `begin`, `end`, and `offset` on a match refuse a negative index in
 /// Ruby's words on both oracles (#392); `[]` still counts one back.
 #[test]
