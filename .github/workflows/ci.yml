@@ -41,8 +41,10 @@ jobs:
       - run: script/test build
       # What the checks run, kept as a tar so the binaries stay executable
       # and cargo's times hold. Incremental state is for rebuilding, which
-      # no check does.
-      - run: tar -cf built.tar --exclude target/debug/incremental target/debug target/release/libportland_runtime.a
+      # no check does. The release runtime goes with its fingerprints, not
+      # its archive alone (#660): without them a check's native build
+      # rebuilds it, rewriting the archive while another test links it.
+      - run: tar -cf built.tar --exclude target/debug/incremental --exclude target/release/incremental target/debug target/release
       - uses: actions/upload-artifact@v7
         with:
           name: built
