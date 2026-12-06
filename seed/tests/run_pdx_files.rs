@@ -3485,6 +3485,27 @@ fn a_module_body_runs_its_statements_on_both_oracles() {
     assert_both_oracles_refuse("module_body_undefined.pdx", None, &cases);
 }
 
+/// A builtin that takes a block, called without one, refuses in the seed's
+/// sentence on both oracles (#475), not the hosted evaluator's own.
+#[test]
+fn a_blockless_builtin_refuses_alike_on_both_oracles() {
+    let cases = [
+        (
+            "list = [1]\np(list.map)\n",
+            "undefined method map for [1] with []",
+        ),
+        (
+            "p([1].sort_by)\n",
+            "undefined method sort_by for [1] with []",
+        ),
+        (
+            "p({\"a\" => 1}.select)\n",
+            "undefined method select for {\"a\" => 1} with []",
+        ),
+    ];
+    assert_both_oracles_refuse("blockless_builtin.pdx", Some("refusal: arguments"), &cases);
+}
+
 /// A string reads two values between brackets as its `slice` does, and a
 /// String pattern in either spelling answers the pattern or nil, on both
 /// oracles (#314).

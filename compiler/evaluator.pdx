@@ -3134,8 +3134,10 @@ def evaluate_method_call(node, mutable bindings)
     unless receiver in ["__struct__", *]
       # The table (#88) says which: a name no builtin of this type answers
       # is the seed's sentence (ADR 0047 shape 2's runtime row); a name the
-      # seed answers is a builtin this evaluator has not learned, said so.
+      # seed answers is a builtin this evaluator has not learned, said so —
+      # unless it takes a block and was handed none (#475).
       refuse_missing_builtin(receiver, node.name)
+      refuse_blockless_builtin(receiver, node, arguments)
       panic("no method #{node.name} on this value — the compiler may be missing a builtin the seed has")
     end
     struct_field(receiver, node.name)
@@ -4907,6 +4909,18 @@ def read_format_digits(letters, start)
     at += 1
   end
   [number, at]
+end
+
+# A builtin that takes a block, called without one where this evaluator
+# has no blockless form of it: the seed refuses in its own words (#475),
+# naming what was asked and what was handed, as `[1].map` does.
+def refuse_blockless_builtin(receiver, node, arguments)
+  return unless node.block.nil?
+  type = builtin_type_of(receiver)
+  return if type.nil?
+  return unless builtin_yields?(type, node.name)
+  shown = arguments.map { shorten(render_inspect(it)) }
+  panic("undefined method #{node.name} for #{shorten(render_inspect(receiver))} with [#{shown.join(", ")}]")
 end
 
 # The count `max(n)` and `min(n)` take (#413): an Integer no less than
