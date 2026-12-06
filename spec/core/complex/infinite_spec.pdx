@@ -6,17 +6,22 @@ require_relative "../../spec_helper"
 
 context "Complex#infinite?" do
   specify "the predicates" do
-    expect(Complex(1, 2).infinite?).to be_nil
-    expect(Complex(Float::INFINITY, 0).infinite?).to eq(1)
+    expect(Complex(1, 2).infinite?).to eq(false)
+    expect(Complex(Float::INFINITY, 0).infinite?).to eq(true)
   end
 
-  specify "returns 1 for positive complex with infinite imaginary" do
+  specify "returns true for positive complex with infinite imaginary" do
     value = Complex(1, Float::INFINITY).infinite?
-    expect(value).to eq(1)
+    expect(value).to eq(true)
   end
 
-  specify "returns nil for NaN" do
+  specify "returns true for negative complex with infinite real" do
+    value = Complex(-Float::INFINITY, 0).infinite?
+    expect(value).to eq(true)
+  end
+
+  specify "returns false for NaN" do
     value = Complex(0, Float::NAN).infinite?
-    expect(value).to be_nil
+    expect(value).to eq(false)
   end
 end
