@@ -3303,6 +3303,18 @@ fn a_hash_comparator_is_handed_two_pairs_on_both_oracles() {
     );
 }
 
+/// A pattern argument takes the whole `when` rule on both oracles (#403):
+/// a type tests the type, a set asks membership, and a struct that defines
+/// `===` is asked, where each was compared by `==` and silently missed.
+#[test]
+fn a_pattern_argument_takes_the_whole_when_rule_on_both_oracles() {
+    assert_both_print(
+        "pattern_argument_when_rule.pdx",
+        "struct Even\n  unused\n\n  def ===(value) = value.even?\nend\np([1, \"a\", 2.0].grep(Integer))\np([1, 2, 3].grep(Set[1, 2]))\np([1, \"a\"].grep_v(String))\np([1, 5].any?(Even.new(unused: 0)))\np([1, 4].grep(Even.new(unused: 0)))\np([1, 2, 3].grep(2..3))\n",
+        "[1]\n[1, 2]\n[1]\nfalse\n[4]\n[2, 3]\n",
+    );
+}
+
 /// `begin`, `end`, and `offset` on a match refuse a negative index in
 /// Ruby's words on both oracles (#392); `[]` still counts one back.
 #[test]

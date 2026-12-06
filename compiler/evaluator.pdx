@@ -1624,7 +1624,7 @@ def evaluate_block_call(node, receiver, arguments, mutable scope)
   # the guest block answers for each. A pattern beside a block on the
   # predicates refuses rather than letting one silently win.
   when "grep", "grep_v"
-    matched = pattern_answer(receiver, node.name, value_at(arguments, 0))
+    matched = pattern_answer(receiver, node.name, value_at(arguments, 0), scope)
     results = matched.map do |element|
       step = run_guest_block(block, [element], scope)
       scope = compacted_since(entry, step.bindings)
@@ -3111,15 +3111,15 @@ def evaluate_method_call(node, mutable bindings)
   # pattern (ADR 0065), the predicates, grep, and the slices ask the
   # host's `when` rule — a range covers, a regex matches, anything else
   # asks `==`.
-  when "any?" then arguments.empty? ? receiver.any? : pattern_answer(receiver, "any?", value_at(arguments, 0))
+  when "any?" then arguments.empty? ? receiver.any? : pattern_answer(receiver, "any?", value_at(arguments, 0), bindings)
   # With neither a block nor a pattern, each of these three is the host's
   # bare call, which refuses as the seed does: handing over a missing
   # pattern as nil made them answer, wrongly (#337).
-  when "all?" then arguments.empty? ? receiver.all? : pattern_answer(receiver, "all?", value_at(arguments, 0))
-  when "none?" then arguments.empty? ? receiver.none? : pattern_answer(receiver, "none?", value_at(arguments, 0))
-  when "one?" then arguments.empty? ? receiver.one? : pattern_answer(receiver, "one?", value_at(arguments, 0))
+  when "all?" then arguments.empty? ? receiver.all? : pattern_answer(receiver, "all?", value_at(arguments, 0), bindings)
+  when "none?" then arguments.empty? ? receiver.none? : pattern_answer(receiver, "none?", value_at(arguments, 0), bindings)
+  when "one?" then arguments.empty? ? receiver.one? : pattern_answer(receiver, "one?", value_at(arguments, 0), bindings)
   when "grep", "grep_v", "slice_before", "slice_after"
-    pattern_answer(receiver, node.name, value_at(arguments, 0))
+    pattern_answer(receiver, node.name, value_at(arguments, 0), bindings)
   when "has_value?", "value?" then receiver.has_value?(value_at(arguments, 0))
   when "key" then receiver.key(value_at(arguments, 0))
   # Ruby's implicit-conversion protocol names are false aliases (ADR 0036,
@@ -4753,24 +4753,26 @@ def own_type_constant(bindings, name)
   lookup(bindings, "#{value_at(receiver, 1)}::#{name}")
 end
 
-# What a method answers for a pattern argument (ADR 0066). A regex asks
-# each element whether it matches (#298) through the block forms, since
-# the question has to read a guest symbol by its name; every other
-# pattern goes to the host's own `when` rule.
-def pattern_answer(receiver, name, pattern)
+# What a method answers for a pattern argument (ADR 0066), by the whole
+# `when` rule (#403). A regex, and a guest type, set, or struct, ask each
+# element through the block forms, since the question has to read a guest
+# value as the guest's own `===` does (#298); every other pattern goes to
+# the host's own `when` rule.
+def pattern_answer(receiver, name, pattern, bindings)
   # A range goes to the host whatever the pattern, so it answers or
   # refuses as the seed does.
-  if (pattern in Regexp) && !(receiver in Range)
+  guest = (pattern in Regexp) || (pattern in ["__type__", *] | ["__set__", *] | ["__struct__", *])
+  if guest && !(receiver in Range)
     elements = receiver.to_a
     return case name
-           when "all?"         then elements.all? { regex_matches_element?(pattern, it) }
-           when "any?"         then elements.any? { regex_matches_element?(pattern, it) }
-           when "grep"         then elements.select { regex_matches_element?(pattern, it) }
-           when "grep_v"       then elements.reject { regex_matches_element?(pattern, it) }
-           when "none?"        then elements.none? { regex_matches_element?(pattern, it) }
-           when "one?"         then elements.one? { regex_matches_element?(pattern, it) }
-           when "slice_before" then elements.slice_before { regex_matches_element?(pattern, it) }
-           else elements.slice_after { regex_matches_element?(pattern, it) }
+           when "all?"         then elements.all? { pattern_element_matches?(pattern, it, bindings) }
+           when "any?"         then elements.any? { pattern_element_matches?(pattern, it, bindings) }
+           when "grep"         then elements.select { pattern_element_matches?(pattern, it, bindings) }
+           when "grep_v"       then elements.reject { pattern_element_matches?(pattern, it, bindings) }
+           when "none?"        then elements.none? { pattern_element_matches?(pattern, it, bindings) }
+           when "one?"         then elements.one? { pattern_element_matches?(pattern, it, bindings) }
+           when "slice_before" then elements.slice_before { pattern_element_matches?(pattern, it, bindings) }
+           else elements.slice_after { pattern_element_matches?(pattern, it, bindings) }
            end
   end
   case name
@@ -4783,6 +4785,14 @@ def pattern_answer(receiver, name, pattern)
   when "slice_before" then receiver.slice_before(pattern)
   else receiver.slice_after(pattern)
   end
+end
+
+# Whether one element matches a pattern argument a guest value stands in
+# for: a regex by the element's text, anything else by the guest's own
+# `when` rule (#403).
+def pattern_element_matches?(pattern, element, bindings)
+  return regex_matches_element?(pattern, element) if pattern in Regexp
+  slot_value(guest_case_equal(pattern, element, bindings).value) == true
 end
 
 # What a `match` or `match?` argument is for the host: a subject read by its
