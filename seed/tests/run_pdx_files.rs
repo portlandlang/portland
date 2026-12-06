@@ -5807,6 +5807,22 @@ fn an_expression_that_produced_no_value_refuses_on_both_oracles() {
     assert_both_oracles_refuse("produced_no_value.pdx", None, &cases);
 }
 
+/// A def with an empty body could never produce a value, so by ADR 0012's
+/// dividing rule reading it refuses, on both oracles, rather than answering
+/// Ruby's nil (#420).
+#[test]
+fn an_empty_def_produces_no_value_on_both_oracles() {
+    let cases = [
+        ("def foo\nend\n\np foo\n", "foo produced no value"),
+        ("def foo\nend\n\np(foo)\n", "foo produced no value"),
+        (
+            "def foo\nend\n\nx = foo\n",
+            "assignment to x produced no value",
+        ),
+    ];
+    assert_both_oracles_refuse("empty_def.pdx", None, &cases);
+}
+
 /// A method handed a block and asked of nil refuses as one without a
 /// block does (#592): by the method's name, with the way forward, on both
 /// oracles. It said only that the block method was undefined, naming no
