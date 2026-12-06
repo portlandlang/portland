@@ -467,11 +467,6 @@ def bindings_hash(types)
   bindings_hash(beneath).merge(types.near)
 end
 
-def block_body(block)
-  return [] if block.nil?
-  block.body
-end
-
 # Whether a block has a `break` of its own (#523): one written in it and
 # outside any loop or block inside it, which would be that loop's or
 # that block's.
@@ -814,49 +809,14 @@ end
 # A node's direct children — every expression and statement it holds,
 # blocks and branches included, patterns excluded — for a walk that looks
 # for something anywhere inside a body. Defs, structs, traits, and modules
-# are not descended into: their bodies bind their own names.
+# are not descended into: their bodies bind their own names. The nodes
+# the parser makes are its own to walk (`parsed_children`); inference adds
+# the two it makes itself.
 def children_of(node)
   case node
-  in AssignmentNode(value:) then one_if_there(value)
-  in AppendNode(value:) then [value]
-  in WhileNode(condition:, body:) then [condition] + body
-  in IfNode(condition:, then_body:, else_body:) then [condition] + (then_body or []) + (else_body or [])
-  in CaseNode(subject:, branches:, else_body:)
-    mutable found = [subject]
-    branches.each do |branch|
-      found += branch.values + branch.body
-    end
-    found + (else_body or [])
-  in CaseInNode(subject:, branches:, else_body:)
-    mutable found = [subject]
-    branches.each do |branch|
-      found << branch.guard unless branch.guard.nil?
-      found += branch.body
-    end
-    found + (else_body or [])
-  in TogetherNode(lines:) then lines.map { if it in TaskLineNode then it.value else it end }
-  in ReturnNode(value:) then one_if_there(value)
-  in CallNode(arguments:, block:) then arguments + block_body(block)
-  in MethodCallNode(receiver:, arguments:, block:) then [receiver] + arguments + block_body(block)
-  in SafeMethodCallNode(receiver:, arguments:, block:) then [receiver] + arguments + block_body(block)
-  in ArrayNode(elements:) then elements
-  in HashNode(pairs:) then pairs.map { it.key } + pairs.map { it.value }
-  in BinaryNode(left:, right:) then [left, right]
-  in LogicalNode(left:, right:) then [left, right]
-  in UnaryNode(operand:) then [operand]
-  in IndexNode(receiver:, index:) then [receiver, index]
-  in IndexUpdateNode(index: update_index, value: update_value) then [update_index, update_value]
-  in SlotCompoundNode(index: compound_index, right: compound_right) then [compound_index, compound_right]
-  in MatchAssertNode(subject:) then [subject]
-  in MatchTestNode(subject: test_subject) then [test_subject]
-  in KeywordArgumentNode(value:) then [value]
-  in YieldNode(values:) then values
   in OpenedNode(value:) then [value]
   in NarrowedNode(value:) then [value]
-  in CaseEqualNode(pattern:, subject:) then [pattern, subject]
-  in EnumCaseNode(payload:) then payload.map { it.value }
-  else
-    []
+  else parsed_children(node)
   end
 end
 
@@ -1526,15 +1486,6 @@ end
 # The four floors of the tower (ADR 0085).
 def numeric?(type)
   type == IntegerType.new || type == FloatType.new || type == RationalType.new || type == ComplexType.new
-end
-
-# A node that may not be there, as the nodes it is: one, or none. A
-# parameter declared `mutable` binds no value, and a bare `return`
-# answers none.
-def one_if_there(node)
-  mutable found = []
-  found << node unless node.nil?
-  found
 end
 
 # A maybe as the native build reads it where its value is needed.

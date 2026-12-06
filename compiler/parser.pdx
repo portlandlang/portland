@@ -1070,6 +1070,11 @@ def binding_pattern_node(pattern, name, line: nil)
   BindingPatternNode.new(kind: "binding_pattern", pattern: pattern, name: name, line: line)
 end
 
+def block_body(block)
+  return [] if block.nil?
+  block.body
+end
+
 def block_node(parameters, body, line: nil)
   BlockNode.new(kind: "block", parameters: parameters, body: body, line: line)
 end
@@ -1468,15 +1473,13 @@ def imaginary_node(text, line: nil)
   ImaginaryNode.new(kind: "imaginary", value: inner, line: line)
 end
 
-# ADR 0017: naming `it` declares the block's implicit parameter. Crude
-# divergence: the compiler scans the body's tokens rather than tracking
-# frames, so it catches the mixing rule (`mixed_it_error`) but not the two that need
-# frames — a nested `it`, or a local of that name. The seed is the
-# enforcement oracle for those, and they cannot appear in a program the
-# seed accepts.
-def implicit_parameters(parameters, tokens, start, finish)
+# ADR 0017: naming `it` declares the block's implicit parameter — an `it`
+# the block's own body reads, read off its parsed statements per frame
+# (#353): one inside a block it hands on is that block's, as the seed
+# reads it. A local of that name is still the seed's to refuse.
+def implicit_parameters(parameters, statements)
   return parameters unless parameters.empty?
-  return ["it"] if names_it?(tokens, start, finish)
+  return ["it"] if statements.any? { reads_own_it?(it) }
   parameters
 end
 
@@ -1710,6 +1713,27 @@ def nested_command_sentence(tokens, name, argument, position)
   "'#{name} #{argument.name} #{rest}' nests one paren-less call in another — parenthesize the inner one, '#{name} #{argument.name}(#{rest})'"
 end
 
+# A body with no declared parameters that reads `it` of its own while a
+# block inside it took `it` too refuses, the seed's sentence (#353); nil
+# where it does not.
+def nested_it_refusal(parameters, nodes)
+  return nil unless parameters.empty?
+  return nil unless nodes.any? { reads_own_it?(it) }
+  return nil unless nodes.any? { nests_an_it?(it) }
+  error_node("`it` is already a nested block's parameter — name your parameters")
+end
+
+# Whether a block somewhere inside a node took `it` as its parameter
+# (#353): a body that reads `it` of its own beside one refuses, as the
+# seed's parser does, since the reader cannot tell the two apart.
+def nests_an_it?(node)
+  return false if node.nil?
+  return true if (node in CallNode) && takes_it?(node.block)
+  return true if (node in MethodCallNode) && takes_it?(node.block)
+  return true if (node in SafeMethodCallNode) && takes_it?(node.block)
+  parsed_children(node).any? { nests_an_it?(it) }
+end
+
 def newline_then_dot?(tokens, position)
   offset = skip_newlines_at(tokens, position)
   return false if offset == position
@@ -1728,6 +1752,15 @@ end
 # value when one is there and omits it when not, two readings of one line
 # ending, so Portland asks — the seed's sentence.
 def omitted_value_sentence(name) = "'#{name}:' at the end of a line is ambiguous — write '#{name}: #{name}', or put the value on this line"
+
+# A node that may not be there, as the nodes it is: one, or none. A
+# parameter declared `mutable` binds no value, and a bare `return`
+# answers none.
+def one_if_there(node)
+  mutable found = []
+  found << node unless node.nil?
+  found
+end
 
 # Does this token range open a block of its own?
 def opens_a_block?(tokens, start, finish)
@@ -1958,24 +1991,30 @@ def parse_block(tokens, mutable position, braced)
     body = parse_braced_body(tokens, position)
     # A diagnostic replaces the body rather than the block, so the outer
     # parse stays in sync and the error surfaces when the block runs.
-    statements = if refused.nil?
-      diagnosed_body(body.nodes, parameters, tokens, body_start, body.position)
-    else
+    nested = nested_it_refusal(parameters, body.nodes)
+    statements = if refused.some?
       [refused]
+    elsif nested.some?
+      [nested]
+    else
+      diagnosed_body(body.nodes, parameters, tokens, body_start, body.position)
     end
-    parameters = implicit_parameters(parameters, tokens, body_start, body.position)
+    parameters = implicit_parameters(parameters, body.nodes)
     if operator_at?(tokens, body.position, ["}"])
       return Step.new(node: block_node(parameters, statements, line: opened), position: body.position + 1)
     end
     return Step.new(node: error_node("expected } to close {"), position: body.position)
   end
   body = parse_body(tokens, position, %w[end])
-  statements = if refused.nil?
-    diagnosed_body(body.nodes, parameters, tokens, body_start, body.position)
-  else
+  nested = nested_it_refusal(parameters, body.nodes)
+  statements = if refused.some?
     [refused]
+  elsif nested.some?
+    [nested]
+  else
+    diagnosed_body(body.nodes, parameters, tokens, body_start, body.position)
   end
-  parameters = implicit_parameters(parameters, tokens, body_start, body.position)
+  parameters = implicit_parameters(parameters, body.nodes)
   if keyword_at?(tokens, body.position, %w[end])
     return Step.new(node: block_node(parameters, statements, line: opened), position: body.position + 1)
   end
@@ -3935,6 +3974,53 @@ def parse_yield(tokens, position)
   Step.new(node: yield_node(values, line: line), position: step.position)
 end
 
+# A parsed node's direct children — every expression and statement it
+# holds, blocks and branches included, patterns excluded — for a walk that
+# looks for something anywhere inside a body. Defs, structs, traits, and
+# modules are not descended into: their bodies bind their own names.
+def parsed_children(node)
+  case node
+  in AssignmentNode(value:) then one_if_there(value)
+  in AppendNode(value:) then [value]
+  in WhileNode(condition:, body:) then [condition] + body
+  in IfNode(condition:, then_body:, else_body:) then [condition] + (then_body or []) + (else_body or [])
+  in CaseNode(subject:, branches:, else_body:)
+    mutable found = [subject]
+    branches.each do |branch|
+      found += branch.values + branch.body
+    end
+    found + (else_body or [])
+  in CaseInNode(subject:, branches:, else_body:)
+    mutable found = [subject]
+    branches.each do |branch|
+      found << branch.guard unless branch.guard.nil?
+      found += branch.body
+    end
+    found + (else_body or [])
+  in TogetherNode(lines:) then lines.map { if it in TaskLineNode then it.value else it end }
+  in ReturnNode(value:) then one_if_there(value)
+  in CallNode(arguments:, block:) then arguments + block_body(block)
+  in MethodCallNode(receiver:, arguments:, block:) then [receiver] + arguments + block_body(block)
+  in SafeMethodCallNode(receiver:, arguments:, block:) then [receiver] + arguments + block_body(block)
+  in ArrayNode(elements:) then elements
+  in HashNode(pairs:) then pairs.map { it.key } + pairs.map { it.value }
+  in BinaryNode(left:, right:) then [left, right]
+  in LogicalNode(left:, right:) then [left, right]
+  in UnaryNode(operand:) then [operand]
+  in IndexNode(receiver:, index:) then [receiver, index]
+  in IndexUpdateNode(index: update_index, value: update_value) then [update_index, update_value]
+  in SlotCompoundNode(index: compound_index, right: compound_right) then [compound_index, compound_right]
+  in MatchAssertNode(subject:) then [subject]
+  in MatchTestNode(subject: test_subject) then [test_subject]
+  in KeywordArgumentNode(value:) then [value]
+  in YieldNode(values:) then values
+  in CaseEqualNode(pattern:, subject:) then [pattern, subject]
+  in EnumCaseNode(payload:) then payload.map { it.value }
+  else
+    []
+  end
+end
+
 def path_node(parts, line: nil)
   PathNode.new(kind: "path", parts: parts, line: line)
 end
@@ -4055,6 +4141,18 @@ def read_inner_source(characters, start)
     index += 1
   end
   TextStep.new(text: inner, position: index)
+end
+
+# Whether a node reads `it` as its own block's (#353): an `it` written in
+# it, short of a block handed to a call inside it, whose `it` is that
+# block's.
+def reads_own_it?(node)
+  return false if node.nil?
+  return true if (node in IdentifierNode) && node.name == "it"
+  return node.arguments.any? { reads_own_it?(it) } if node in CallNode
+  return ([node.receiver] + node.arguments).any? { reads_own_it?(it) } if node in MethodCallNode
+  return ([node.receiver] + node.arguments).any? { reads_own_it?(it) } if node in SafeMethodCallNode
+  parsed_children(node).any? { reads_own_it?(it) }
 end
 
 # Ruby's splat parameters (#135) are deferred, not refused for good (ADR
@@ -4294,6 +4392,9 @@ end
 def symbol_node(value, line: nil)
   SymbolNode.new(kind: "symbol", value: value, line: line)
 end
+
+# Whether a block handed to a call took `it` as its parameter.
+def takes_it?(block) = (block in BlockNode) && block.parameters == ["it"]
 
 def task_line_node(name, value, line: nil)
   TaskLineNode.new(kind: "task_line", name: name, value: value, line: line)
