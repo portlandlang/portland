@@ -3091,9 +3091,9 @@ core/complex/imaginary_spec.rb:
   pdx: [spec/core/complex/imaginary_spec.pdx]
 core/complex/infinite_spec.rb:
   pdx: [spec/core/complex/infinite_spec.pdx]
-  status: partial_planned
-  reason: "The negated rows wait on #329, where hosted types infinite? as a Boolean."
-  link: https://github.com/portlandlang/portland/issues/329
+  status: partial_intentional
+  reason: "infinite? answers true or false, not Ruby's 1, -1, or nil, as Float's does (#329), since nil is not falsy here."
+  link: docs/ruby/nil-and-optionals.md
 core/complex/inspect_spec.rb:
   pdx: [spec/core/complex/inspect_spec.pdx]
   status: partial_intentional

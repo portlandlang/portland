@@ -1196,12 +1196,10 @@ pub fn method(receiver: &Value, name: &str, arguments: &[Value]) -> Option<Value
             ("finite?", []) => {
                 Value::Boolean(to_f64(real).is_finite() && to_f64(imaginary).is_finite())
             }
+            // A predicate proper, as Float's is (#329, docs/ruby/nil-and-optionals.md):
+            // Ruby's 1 or nil is a direction wearing a predicate's name.
             ("infinite?", []) => {
-                if to_f64(real).is_infinite() || to_f64(imaginary).is_infinite() {
-                    Value::Integer(1)
-                } else {
-                    Value::Nil
-                }
+                Value::Boolean(to_f64(real).is_infinite() || to_f64(imaginary).is_infinite())
             }
             ("zero?", []) => Value::Boolean(any_zero(real) && any_zero(imaginary)),
             ("fdiv", [other]) if is_real(other) => complex(
@@ -1308,7 +1306,7 @@ pub fn method(receiver: &Value, name: &str, arguments: &[Value]) -> Option<Value
                 ("negative?", []) => Value::Boolean(*numerator < 0),
                 ("integer?", []) => Value::Boolean(false),
                 ("finite?", []) => Value::Boolean(true),
-                ("infinite?", []) => Value::Nil,
+                ("infinite?", []) => Value::Boolean(false),
                 ("fdiv", [other]) if is_real(other) => {
                     Value::Float(to_f64(receiver) / to_f64(other))
                 }
