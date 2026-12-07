@@ -22,6 +22,12 @@ require_relative "pinning"
 # What a `case` the native build does not hold is called (#558).
 UNBUILT_CASE = "a case whose subject is more than a name or a field, or whose when names more than literals,"
 
+# A value a call hands by name (#717): the label, and the value lowered.
+struct HandedByName
+  label
+  value
+end
+
 # `name << value` on a local that holds an array: the local then holds
 # the array with the value after its last element. Values never mutate,
 # so an array another name holds is copied first, which the runtime
@@ -300,9 +306,9 @@ end
 # as the entry function, `main`.
 struct IntermediateProgram
   functions
-  # The program's structs (#532), each as [its name, its fields as
-  # [name, type] pairs in the order written]: what the output writes
-  # into the binary for the runtime to free a struct and print one by.
+  # The program's structs (#532), each a StructLayout: what the output
+  # writes into the binary for the runtime to free a struct and print one
+  # by.
   structs
 end
 
@@ -393,11 +399,11 @@ struct Lowered
 end
 
 # What lowering needs beside the statement in hand: the functions' answers
-# as bindings, their parameter counts by name, and whether the function
+# as bindings, the names of the defs pinned, and whether the function
 # being lowered answers nothing, where a bare `return` is its way out.
 struct LoweringContext
   answers
-  arities
+  def_names
   procedure
   # Whether the statement in hand is inside a loop, where `break` and
   # `next` have somewhere to go.
@@ -427,6 +433,13 @@ struct LoweringContext
   # [name, type]. An empty array literal is typed from here, since what
   # names its elements may be an append written later, or inside a block.
   pinned
+end
+
+# A struct as the output writes it into the binary (#532, #717): its
+# name, and its fields as NamedTypes in the order written.
+struct StructLayout
+  name
+  fields
 end
 
 # One arm of an `if` a name is bound to, ending in the binding.
@@ -483,7 +496,7 @@ def field_offset(fields, place)
   mutable offset = 0
   fields.slice(0, place).each do |field|
     # A field that is only ever nil is kept as a maybe that is not there.
-    offset += (type_at(field, 1) in MaybeType) || type_at(field, 1) == NilType.new ? 2 : 1
+    offset += (field.type in MaybeType) || field.type == NilType.new ? 2 : 1
   end
   offset
 end
@@ -516,7 +529,7 @@ def handed_values(values, parameters)
   mutable index = 0
   values.each do |value|
     taking = type_at(parameters, index)
-    kept << value unless taking.some? && type_at(taking, 1) == NilType.new
+    kept << value unless taking.some? && taking.type == NilType.new
     index += 1
   end
   kept
@@ -618,16 +631,16 @@ def lower_block(block, handed, bindings, context)
     refuse_native("a block handed #{with_article(type)}", block) unless native_type?(type)
     name = type_at(block.parameters, index) or "unnamed #{index}"
     refuse_native("a block parameter that is not a name", block) unless name in String
-    parameters << [name, type]
+    parameters << NamedType.new(name: name, type: type)
     index += 1
   end
-  captures = layer_of(bindings_hash(bindings).reject { |name, type| parameters.any? { it[0] == name } })
+  captures = layer_of(bindings_hash(bindings).reject { |name, type| parameters.any? { it.name == name } })
   start = with_bindings(captures, pairs_as_bindings(parameters.reverse))
   # A `yield` inside the block is its writer's, so what the writer was
   # handed stays what a `yield` reaches.
   # A local the block binds holds one type through the block (#572), as
   # a def's do through the def.
-  settled = settled_start(block.body, start, yielding_answers(context.answers, context.yielding), context.arities.map { it[0] })
+  settled = settled_start(block.body, start, yielding_answers(context.answers, context.yielding), context.def_names)
   inside = context.with(procedure: handed.answer == NOTHING, looping: false, inside_block: true, answer: handed.answer, pinned: settled)
   lowered = lower_body(block.body, block, "a block", start, handed.answer, inside)
   locals = placed_locals(bindings_hash(lowered.bindings).reject { |name, type| binding_type(start, name).some? })
@@ -717,8 +730,7 @@ def lower_body(body, owner, what, bindings, answer, context)
 end
 
 def lower_call(node, name, arguments, bindings, context, root)
-  arity = context.arities.assoc(name)
-  refuse_native("a call to #{name}", node) if arity.nil?
+  refuse_native("a call to #{name}", node) unless context.def_names.include?(name)
   below = context.with(root: nil)
   # What the call hands over by place, and then by name in the names'
   # own order (#536), which is how the combination is named.
@@ -726,17 +738,17 @@ def lower_call(node, name, arguments, bindings, context, root)
   # An empty array handed over is the array the def's other calls hand
   # it in that place (#572), as pinning read it.
   written_placed = arguments.reject { it in KeywordArgumentNode }.map { lower_value(it, bindings, below) }
-  written_named = arguments.select { it in KeywordArgumentNode }.sort_by { it.label }.map { [it.label, lower_value(it.value, bindings, below)] }
-  types = filled_arguments(name, written_placed.map { it.type } + written_named.map { KeywordType.new(label: it[0], type: type_at(it, 1).type) }, scope)
+  written_named = arguments.select { it in KeywordArgumentNode }.sort_by { it.label }.map { HandedByName.new(label: it.label, value: lower_value(it.value, bindings, below)) }
+  types = filled_arguments(name, written_placed.map { it.type } + written_named.map { KeywordType.new(label: it.label, type: it.value.type) }, scope)
   mutable placed = []
   written_placed.each do |value|
     placed << (empty_literal?(value.type) ? value.with(type: (type_at(types, placed.length) or value.type)) : value)
   end
   mutable named = []
-  written_named.each do |pair|
-    value = type_at(pair, 1)
-    filled = type_at(types, placed.length + named.length) or KeywordType.new(label: pair[0], type: value.type)
-    named << [pair[0], (empty_literal?(value.type) ? value.with(type: filled.type) : value)]
+  written_named.each do |handed|
+    value = handed.value
+    filled = type_at(types, placed.length + named.length) or KeywordType.new(label: handed.label, type: value.type)
+    named << handed.with(value: (empty_literal?(value.type) ? value.with(type: filled.type) : value))
   end
   # A def called by its bare name is a name and not a call, and is
   # handed no block.
@@ -754,8 +766,8 @@ def lower_call(node, name, arguments, bindings, context, root)
   # The function takes what is handed by place and then what is handed
   # by name, in the order the def writes those parameters.
   by_name = found.parameters.slice(placed.length, found.parameters.length - placed.length).map do |parameter|
-    handed_by_name = named.assoc(parameter[0]) or refuse_native("a call to #{name} without #{parameter[0]}", node)
-    type_at(handed_by_name, 1)
+    handed_by_name = named.find { it.label == parameter.name } or refuse_native("a call to #{name} without #{parameter.name}", node)
+    handed_by_name.value
   end
   # A parameter that is nil is handed nothing (#572).
   kept = handed_values(placed + by_name, found.parameters)
@@ -797,14 +809,14 @@ def lower_function(definition, found, context)
   found.parameters.each do |parameter|
     # A parameter every call of this combination hands nil is nil
     # wherever it is read, and is handed nothing (#572).
-    refuse_native("a parameter that is #{with_article(type_at(parameter, 1))}", definition) unless native_type?(type_at(parameter, 1)) || type_at(parameter, 1) == NilType.new
+    refuse_native("a parameter that is #{with_article(parameter.type)}", definition) unless native_type?(parameter.type) || parameter.type == NilType.new
   end
   refuse_native("a def answering #{with_article(found.answer)}", definition) unless found.answer == NOTHING || native_type?(found.answer)
-  names = context.arities.map { it[0] }
+  names = context.def_names
   settled = settled_start(definition.body, found.parameters, yielding_answers(context.answers, found.block), names)
   inside = context.with(procedure: found.answer == NOTHING, yielding: found.block, answer: found.answer, home: found.answer, pinned: settled)
   lowered = lower_body(definition.body, definition, "a def", pairs_as_bindings(found.parameters), found.answer, inside)
-  locals = placed_locals(bindings_hash(lowered.bindings).reject { |name, type| found.parameters.any? { it[0] == name } })
+  locals = placed_locals(bindings_hash(lowered.bindings).reject { |name, type| found.parameters.any? { it.name == name } })
   IntermediateFunction.new(name: definition.name, key: found.key, parameters: placed_locals(found.parameters), answer: found.answer, locals: locals, body: lowered.nodes, block: found.block, returned: returned_into?(definition.body))
 end
 
@@ -871,7 +883,7 @@ def lower_program(written, core: nil, progress: nil)
   # Types are still read with every combination pinning settled: what a
   # local holds was worked out with them all.
   typed = named.select { it.pinned? }
-  context = LoweringContext.new(answers: pairs_as_bindings(pinned.shapes + pinned_answers(typed)), arities: unique_types(typed.map { [it.name, it.parameters.length] }), procedure: false, looping: false, combinations: called, structs: pinned.structs, yielding: nil, inside_block: false, answer: nil, home: nil, root: nil, pinned: pinned.bindings)
+  context = LoweringContext.new(answers: pairs_as_bindings(pinned.shapes + pinned_answers(typed)), def_names: typed.map { it.name }.uniq, procedure: false, looping: false, combinations: called, structs: pinned.structs, yielding: nil, inside_block: false, answer: nil, home: nil, root: nil, pinned: pinned.bindings)
   build_note(progress, "lowering: #{called.length} combinations of #{unique_types(called.map { it.name }).length} defs") if progress.some?
   mutable functions = []
   called.each do |found|
@@ -879,7 +891,7 @@ def lower_program(written, core: nil, progress: nil)
   end
   entry = lower_statements(statements, no_bindings, context)
   functions << IntermediateFunction.new(name: "main", key: nil, parameters: [], answer: NilType.new, locals: placed_locals(entry.bindings).reverse, body: entry.nodes, block: nil, returned: false)
-  IntermediateProgram.new(functions: functions, structs: pinned.structs.map { |made| [made.name, struct_fields(made, context)] })
+  IntermediateProgram.new(functions: functions, structs: pinned.structs.map { |made| StructLayout.new(name: made.name, fields: struct_fields(made, context)) })
 end
 
 # `held[from..to]` (#563): the run a range reads, or nil where the index
@@ -905,16 +917,16 @@ def lower_record(node, made, bindings, context)
   refuse_native("#{made.name}.new handed a value without its field's name", node) unless labelled.length == node.arguments.length
   fields = struct_fields(made, context)
   labelled.each do |argument|
-    refuse_native("#{made.name}.new handed #{argument.label}, which is not one of its fields", node) unless fields.any? { it[0] == argument.label }
+    refuse_native("#{made.name}.new handed #{argument.label}, which is not one of its fields", node) unless fields.any? { it.name == argument.label }
   end
   values = fields.map do |field|
-    argument = labelled.find { it.label == field[0] } or refuse_native("#{made.name}.new without #{field[0]}", node)
+    argument = labelled.find { it.label == field.name } or refuse_native("#{made.name}.new without #{field.name}", node)
     written = lower_value(argument.value, bindings, context)
-    type = type_at(field, 1)
-    refuse_native("a field, #{made.name}.#{field[0]}, that is #{with_article(written.type)}", node) unless native_type?(written.type) || written.type == NilType.new || empty_literal?(written.type)
+    type = field.type
+    refuse_native("a field, #{made.name}.#{field.name}, that is #{with_article(written.type)}", node) unless native_type?(written.type) || written.type == NilType.new || empty_literal?(written.type)
     # A value handed to a field that is a maybe of it is one that is
     # there, and nil is one that is not (#553).
-    fitted(written, type) or refuse_native("#{made.name}.#{field[0]} handed #{with_article(written.type)} where it is #{with_article(type)}", node)
+    fitted(written, type) or refuse_native("#{made.name}.#{field.name} handed #{with_article(written.type)} where it is #{with_article(type)}", node)
   end
   IntermediateRecord.new(type: StructType.new(name: made.name), fields: values)
 end
@@ -1300,7 +1312,7 @@ def lower_value(node, bindings, context)
     IntermediateIndex.new(type: MaybeType.new(inner: held.type.element), array: held, index: position)
   in CallNode(name:, arguments:)
     # `inspect(value)` (#501), where the program has no def of that name.
-    if name == "inspect" && arguments.length == 1 && node.block.nil? && context.arities.none? { it[0] == name }
+    if name == "inspect" && arguments.length == 1 && node.block.nil? && !context.def_names.include?(name)
       return inspected(lower_value(arguments[0], bindings, inner), node)
     end
     called = lower_call(node, name, arguments, bindings, inner, context.root)
@@ -1402,13 +1414,13 @@ def lower_value(node, bindings, context)
     if plain_of(asked.type) in StructType
       made = context.structs.find { it.name == plain_of(asked.type).name }
       fields = made.nil? ? [] : struct_fields(made, context)
-      place = fields.find_index { it[0] == name }
+      place = fields.find_index { it.name == name }
       holder = (asked.type in MaybeType) ? IntermediateOpen.new(type: plain_of(asked.type), value: asked, name: name) : asked
       # Asked of one of several structs, the field is found by its name
       # in whichever the struct is (#572).
       shared = holder.type == ANY_STRUCT ? shared_field(name, context.answers) : nil
       return IntermediateSought.new(type: shared, record: holder, name: name) if shared.some?
-      return IntermediateField.new(type: type_at(type_at(fields, place), 1), record: holder, index: field_offset(fields, place)) if place.some?
+      return IntermediateField.new(type: fields[place].type, record: holder, index: field_offset(fields, place)) if place.some?
     end
     # Every other method is asked of the value, a maybe opened for it:
     # one the build writes out itself, or one the library holds (#560).
@@ -1469,18 +1481,18 @@ def lower_with(node, bindings, context)
   refuse_native("#{made.name}.with handed a value without its field's name", node) unless labelled.length == node.arguments.length
   fields = struct_fields(made, context)
   labelled.each do |argument|
-    refuse_native("#{made.name}.with handed #{argument.label}, which is not one of its fields", node) unless fields.any? { it[0] == argument.label }
+    refuse_native("#{made.name}.with handed #{argument.label}, which is not one of its fields", node) unless fields.any? { it.name == argument.label }
   end
   mutable values = []
   mutable place = 0
   fields.each do |field|
-    type = type_at(field, 1)
-    argument = labelled.find { it.label == field[0] }
+    type = field.type
+    argument = labelled.find { it.label == field.name }
     if argument.nil?
       values << IntermediateField.new(type: type, record: lower_value(node.receiver, bindings, context), index: field_offset(fields, place))
     else
       written = lower_value(argument.value, bindings, context)
-      values << (fitted(written, type) or refuse_native("#{made.name}.#{field[0]} handed #{with_article(written.type)} where it is #{with_article(type)}", node))
+      values << (fitted(written, type) or refuse_native("#{made.name}.#{field.name} handed #{with_article(written.type)} where it is #{with_article(type)}", node))
     end
     place += 1
   end
@@ -1579,16 +1591,16 @@ end
 # nil, which is nil wherever it is read (#572), and a proof bound beside
 # a name, which is no local.
 def placed_locals(bindings)
+  # A def's parameters, a list, are in the order written.
+  return bindings.reject { it.type == NilType.new || proved_key?(it.name) } if bindings in Array
   # Bindings held as a Hash are in the order their names were first bound
-  # (#607); a def's parameters, a list, are in the order written.
-  listed = if bindings in Array
-    bindings
-  elsif bindings in Hash
-    bindings.to_a
-  else
-    bindings_hash(bindings).to_a
+  # (#607).
+  held = (bindings in Hash) ? bindings : bindings_hash(bindings)
+  mutable placed = []
+  held.each do |name, type|
+    placed << NamedType.new(name: name, type: type) unless type == NilType.new || proved_key?(name)
   end
-  listed.reject { type_at(it, 1) == NilType.new || proved_key?(it[0]) }
+  placed
 end
 
 # A type with a maybe opened: what an operation that needs the value
@@ -1615,7 +1627,7 @@ end
 # A block in the dump: its parameters between bars, then its statements,
 # on one line.
 def render_handed_block(block)
-  parameters = block.parameters.map { "#{it[0]}: #{render_type(type_at(it, 1))}" }.join(", ")
+  parameters = block.parameters.map { "#{it.name}: #{render_type(it.type)}" }.join(", ")
   "(block |#{parameters}| #{render_statements(block.body, "").map { it.strip }.join("; ")})"
 end
 
@@ -1623,11 +1635,11 @@ end
 def render_intermediate(program)
   mutable lines = []
   program.functions.each do |function|
-    parameters = function.parameters.map { "#{it[0]}: #{render_type(type_at(it, 1))}" }.join(", ")
+    parameters = function.parameters.map { "#{it.name}: #{render_type(it.type)}" }.join(", ")
     taking = function.block.nil? ? "" : " #{render_pinned_block(function.block)}"
     lines << "function #{function.name}(#{parameters})#{taking} -> #{render_pinned_type(function.answer)}"
     function.locals.each do |local|
-      lines << "  local #{local[0]}: #{render_type(type_at(local, 1))}"
+      lines << "  local #{local.name}: #{render_type(local.type)}"
     end
     lines += render_statements(function.body, "  ")
   end
@@ -1750,7 +1762,7 @@ end
 # the type pinning settled for it. A field nothing ever made has none.
 def struct_fields(made, context)
   made.fields.map do |field|
-    [field, (binding_type(context.answers, field_key(made.name, field)) or UnknownType.new)]
+    NamedType.new(name: field, type: (binding_type(context.answers, field_key(made.name, field)) or UnknownType.new))
   end
 end
 
