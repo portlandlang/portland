@@ -222,6 +222,13 @@ struct LLVMHanded
   token
 end
 
+# A value written that is let go of later (#717): its type, and how to
+# refer to it.
+struct LLVMHeld
+  type
+  operand
+end
+
 # Two operands written, each as a plain value: the text so far, and how
 # to refer to each.
 struct LLVMPair
@@ -326,7 +333,7 @@ def llvm_arrived(emitter, answer, call, token, broken, extra)
   if current.returned
     home = llvm_named(current, "icmp eq ptr #{target.operand}, #{LLVM_RETURN}")
     arrived = llvm_label(llvm_line(home.emitter, "br i1 #{home.operand}, label %leave#{number}.home, label %leave#{number}.on"), "leave#{number}.home")
-    released = llvm_release_held(extra.nil? ? arrived : llvm_drop(arrived, type_at(extra, 0), type_at(extra, 1)))
+    released = llvm_release_held(extra.nil? ? arrived : llvm_drop(arrived, extra.type, extra.operand))
     answered = if current.answer == NOTHING
       llvm_answered(released, "null", nil)
     else
@@ -339,7 +346,7 @@ def llvm_arrived(emitter, answer, call, token, broken, extra)
   # function that answers a pair can pass on. One that does not has no
   # caller the leaving could be to, so nothing reaches this.
   passed = if current.paired
-    llvm_answered(llvm_release_held(extra.nil? ? current : llvm_drop(current, type_at(extra, 0), type_at(extra, 1))), target.operand, nil)
+    llvm_answered(llvm_release_held(extra.nil? ? current : llvm_drop(current, extra.type, extra.operand)), target.operand, nil)
   else
     llvm_line(current, "unreachable")
   end
@@ -352,7 +359,7 @@ end
 def llvm_block(emitter, block)
   number = emitter.counter
   name = "@\"portland.block.#{emitter.prefix}.#{number}\""
-  named = block.parameters.map { "#{llvm_type(type_at(it, 1))} #{llvm_local(it[0])}" }
+  named = block.parameters.map { "#{llvm_type(it.type)} #{llvm_local(it.name)}" }
   header = "define internal #{llvm_answer_type(block.answer, block.leaves)} #{name}(#{(["ptr #{LLVM_FRAME}"] + named).join(", ")}) {"
   written = llvm_routine(LLVMRoutine.new(header: header, prefix: "#{emitter.prefix}.b#{number}", entry: false, parameters: block.parameters, locals: block.locals, body: block.body, answer: block.answer, captures: block.captures, onward: block.onward, returns: block.returns, breaks: block.breaks, paired: block.leaves, returned: false))
   mutable current = emitter.with(counter: number + 1, globals: emitter.globals + written.globals, routines: emitter.routines + [""] + written.lines + ["}"] + written.routines)
@@ -492,7 +499,7 @@ end
 # with a space in it, nor bare `return` or `break`, which are keywords.
 # `block` is no keyword, and a local may be named it.
 def llvm_frame_carried(captures, onward, returns, breaks)
-  captures.map { it[0] } + (onward ? ["block handed", "block frame"] : []) + (returns ? ["return"] : []) + (breaks ? ["break"] : [])
+  captures.map { it.name } + (onward ? ["block handed", "block frame"] : []) + (returns ? ["return"] : []) + (breaks ? ["break"] : [])
 end
 
 # where the block yields.
@@ -506,7 +513,7 @@ def llvm_function(function, prefix)
   # The entry function is the one with no combination: a program's own def
   # may be named `main` too.
   entry = function.key.nil?
-  named = function.parameters.map { "#{llvm_type(type_at(it, 1))} #{llvm_local(it[0])}" }
+  named = function.parameters.map { "#{llvm_type(it.type)} #{llvm_local(it.name)}" }
   # A def that yields is handed its block: the function, and the frame
   # to call it with. Handed one that can leave, it answers a pair.
   parameters = function.block.nil? ? named : named + ["ptr #{LLVM_BLOCK}", "ptr #{LLVM_BLOCK_FRAME}"]
@@ -661,8 +668,8 @@ end
 def llvm_release_held(emitter)
   mutable current = emitter
   emitter.held.each do |slot|
-    loaded = llvm_named(current, "load #{llvm_type(type_at(slot, 1))}, ptr #{llvm_slot(slot[0])}")
-    current = llvm_drop(loaded.emitter, type_at(slot, 1), loaded.operand)
+    loaded = llvm_named(current, "load #{llvm_type(slot.type)}, ptr #{llvm_slot(slot.name)}")
+    current = llvm_drop(loaded.emitter, slot.type, loaded.operand)
   end
   current
 end
@@ -683,7 +690,7 @@ end
 # frame first, each as the address of a slot that lives in its writer,
 # and after them, where the block yields, what its writer was handed.
 def llvm_routine(routine)
-  held = (routine.parameters + routine.locals).select { llvm_counted?(type_at(it, 1)) }
+  held = (routine.parameters + routine.locals).select { llvm_counted?(it.type) }
   mutable emitter = LLVMEmitter.new(lines: [routine.header, "entry:"], counter: 0, block: "entry", globals: [], prefix: routine.prefix, held: held, loops: [], frames: [], routines: [], answer: routine.answer, paired: routine.paired, returned: routine.returned)
   carried = llvm_frame_carried(routine.captures, routine.onward, routine.returns, routine.breaks)
   mutable position = 0
@@ -705,17 +712,17 @@ def llvm_routine(routine)
     emitter = llvm_line(emitter, "#{LLVM_RETURN} = alloca #{routine.answer == NOTHING ? "i8" : llvm_type(routine.answer)}")
   end
   (routine.parameters + routine.locals).each do |slot|
-    emitter = llvm_line(emitter, "#{llvm_slot(slot[0])} = alloca #{llvm_type(type_at(slot, 1))}")
+    emitter = llvm_line(emitter, "#{llvm_slot(slot.name)} = alloca #{llvm_type(slot.type)}")
   end
   # A local that holds a counted value starts empty, so releasing it before
   # it is bound does nothing.
   routine.locals.each do |local|
-    starting = type_at(local, 1)
-    emitter = llvm_line(emitter, "store #{llvm_type(starting)} #{llvm_zero(starting)}, ptr #{llvm_slot(local[0])}") if llvm_counted?(starting)
+    starting = local.type
+    emitter = llvm_line(emitter, "store #{llvm_type(starting)} #{llvm_zero(starting)}, ptr #{llvm_slot(local.name)}") if llvm_counted?(starting)
   end
   routine.parameters.each do |parameter|
-    type = llvm_type(type_at(parameter, 1))
-    emitter = llvm_line(emitter, "store #{type} #{llvm_local(parameter[0])}, ptr #{llvm_slot(parameter[0])}")
+    type = llvm_type(parameter.type)
+    emitter = llvm_line(emitter, "store #{type} #{llvm_local(parameter.name)}, ptr #{llvm_slot(parameter.name)}")
   end
   # The entry function's first act is to hand the runtime the command
   # line, for `System.arguments` to answer (#534).
@@ -756,8 +763,8 @@ def llvm_shape(name, fields)
   mutable place = 0
   fields.each do |field|
     label = "@\".shape.#{name}.#{place}\""
-    lines << llvm_text_constant(label, field[0])
-    words << "i64 #{llvm_field_kind(type_at(field, 1))}"
+    lines << llvm_text_constant(label, field.name)
+    words << "i64 #{llvm_field_kind(field.type)}"
     words << "i64 ptrtoint (ptr #{label} to i64)"
     place += 1
   end
@@ -913,7 +920,7 @@ def llvm_text(program)
   mutable bodies = []
   mutable index = 0
   program.structs.each do |made|
-    globals += llvm_shape(made[0], type_at(made, 1))
+    globals += llvm_shape(made.name, made.fields)
   end
   program.functions.each do |function|
     written = llvm_function(function, "f#{index}")
@@ -1064,13 +1071,13 @@ def llvm_value(emitter, value)
       else
         operands << "#{llvm_type(argument.type)} #{written.operand}"
       end
-      passed << [argument.type, written.operand]
+      passed << LLVMHeld.new(type: argument.type, operand: written.operand)
       place += 1
     end
     answered = llvm_named(calling, "call #{llvm_library_answer(type)} @#{symbol}(#{operands.join(", ")})")
     mutable done = llvm_drop(answered.emitter, receiver.type, asked.operand)
     passed.each do |given|
-      done = llvm_drop(done, type_at(given, 0), type_at(given, 1))
+      done = llvm_drop(done, given.type, given.operand)
     end
     return LLVMValue.new(emitter: done, operand: answered.operand) unless type in MaybeType
     # A String or an array that may not be there comes back as nothing.
@@ -1201,7 +1208,7 @@ def llvm_value(emitter, value)
     # A block that can leave ends the walk: a `break` of its own goes
     # straight to the walk's end, and anything else leaves this function,
     # letting go of the array the walk was holding.
-    called = block.leaves ? llvm_arrived(read.emitter, NOTHING, call, handed.token, "walk#{number}.done", [type, walked.operand]).emitter : llvm_line(read.emitter, call)
+    called = block.leaves ? llvm_arrived(read.emitter, NOTHING, call, handed.token, "walk#{number}.done", LLVMHeld.new(type: type, operand: walked.operand)).emitter : llvm_line(read.emitter, call)
     following = llvm_named(called, "add i64 #{index.operand}, 1")
     stepped = llvm_line(following.emitter, "store i64 #{following.operand}, ptr #{turn}")
     finished = llvm_label(llvm_line(stepped, "br label %walk#{number}.test"), "walk#{number}.done")
@@ -1222,7 +1229,7 @@ def llvm_value(emitter, value)
     inside = llvm_label(llvm_line(more.emitter, "br i1 #{more.operand}, label %count#{number}.body, label %count#{number}.done"), "count#{number}.body")
     given = block.parameters.empty? ? "" : ", i64 #{index.operand}"
     call = "call #{llvm_answer_type(NOTHING, block.leaves)} #{handed.function}(ptr #{handed.frame}#{given})"
-    called = block.leaves ? llvm_arrived(inside, NOTHING, call, handed.token, "count#{number}.done", [IntegerType.new, counted.operand]).emitter : llvm_line(inside, call)
+    called = block.leaves ? llvm_arrived(inside, NOTHING, call, handed.token, "count#{number}.done", LLVMHeld.new(type: IntegerType.new, operand: counted.operand)).emitter : llvm_line(inside, call)
     following = llvm_named(called, "add i64 #{index.operand}, 1")
     stepped = llvm_line(following.emitter, "store i64 #{following.operand}, ptr #{turn}")
     finished = llvm_label(llvm_line(stepped, "br label %count#{number}.test"), "count#{number}.done")
