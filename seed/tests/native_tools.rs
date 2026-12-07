@@ -298,6 +298,24 @@ fn the_build_built_natively_writes_what_the_seed_writes() {
         .env("PDX", env!("CARGO_BIN_EXE_pdx"))
         .output()
         .expect("failed to run script/build");
+    // Probe only (#710): where the build refuses, what pinning made of
+    // the defs that lay bindings over others.
+    if !built.status.success() {
+        let pinned = Command::new(env!("CARGO_BIN_EXE_pdx"))
+            .arg(format!("{root}/compiler/pin.pdx"))
+            .arg(&program)
+            .output()
+            .expect("failed to run pin.pdx");
+        for line in String::from_utf8_lossy(&pinned.stdout).lines() {
+            if line.contains("relayered")
+                || line.contains("with_bindings(")
+                || line.contains("Nothing]")
+            {
+                eprintln!("pinned: {line}");
+            }
+        }
+        eprintln!("pin.pdx said: {}", String::from_utf8_lossy(&pinned.stderr));
+    }
     assert!(
         built.status.success(),
         "build.pdx should build: {}",
