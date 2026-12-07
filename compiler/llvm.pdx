@@ -756,8 +756,8 @@ def llvm_shape(name, fields)
   mutable place = 0
   fields.each do |field|
     label = "@\".shape.#{name}.#{place}\""
-    lines << llvm_text_constant(label, field[0])
-    words << "i64 #{llvm_field_kind(type_at(field, 1))}"
+    lines << llvm_text_constant(label, field.name)
+    words << "i64 #{llvm_field_kind(field.type)}"
     words << "i64 ptrtoint (ptr #{label} to i64)"
     place += 1
   end
@@ -913,7 +913,7 @@ def llvm_text(program)
   mutable bodies = []
   mutable index = 0
   program.structs.each do |made|
-    globals += llvm_shape(made[0], type_at(made, 1))
+    globals += llvm_shape(made.name, made.fields)
   end
   program.functions.each do |function|
     written = llvm_function(function, "f#{index}")

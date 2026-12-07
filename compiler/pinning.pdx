@@ -108,6 +108,13 @@ end
 # The calls a round gathered, sorted by the name each calls (#537): the
 # names in the order first met, and beside each, its calls in the order
 # first met, each way of calling it once.
+# A field the gathered calls made (#717): its key, and the types it was
+# handed, one for each way it was made.
+struct MadeField
+  name
+  types
+end
+
 struct NamedCalls
   names
   calls
@@ -373,7 +380,7 @@ end
 # entry added, dropped, or changed, sorted by how a body would have read
 # it.
 def changed_between(before, after)
-  differing = (after.reject { before.include?(it) } + before.reject { after.include?(it) }).map { it[0] }.uniq
+  differing = (after.reject { before.include?(it) } + before.reject { after.include?(it) }).map { it.name }.uniq
   answers = differing.select { answer_key?(it) }
   fields = differing.select { field_entry?(it) }
   others = differing.reject { answer_key?(it) || field_entry?(it) }
@@ -469,15 +476,15 @@ end
 def field_conflicts(calls)
   mutable sentences = []
   made_fields(calls).each do |made|
-    types = unique_types(type_at(made, 1).select { concrete?(it) })
+    types = unique_types(made.types.select { concrete?(it) })
     next unless types.length > 1 && joined_field(types).nil?
     # The two that make no one type, where two do (#709): nil joins with
     # each, so the first type alone may not be one of them.
     clash = types.flat_map { |first| types.map { [first, it] } }.find { joined_field(it).nil? }
     if clash.nil?
-      sentences << "#{made[0]} is #{types.map { with_article(it) }.join(", ")} where it is made, which make no one type"
+      sentences << "#{made.name} is #{types.map { with_article(it) }.join(", ")} where it is made, which make no one type"
     else
-      sentences << "#{made[0]} is #{with_article(clash[0])} where one is made and #{with_article(type_at(clash, 1))} where another is"
+      sentences << "#{made.name} is #{with_article(clash[0])} where one is made and #{with_article(type_at(clash, 1))} where another is"
     end
   end
   sentences
@@ -574,12 +581,12 @@ def handed_arrays(pinned)
       place += 1 unless named
       next unless ((type in ArrayType) || (type in HashType)) && concrete?(type)
       key = handed_array_key(combination.name, label)
-      held = found.assoc(key)
+      held = found.find { it.name == key }
       if held.nil?
-        found << [key, type]
+        found << NamedType.new(name: key, type: type)
       else
-        joined = joined_plain(type_at(held, 1), type)
-        found = found.map { it[0] == key ? [key, joined] : it } if joined.some?
+        joined = joined_plain(held.type, type)
+        found = found.map { it.name == key ? it.with(type: joined) : it } if joined.some?
       end
     end
   end
@@ -597,15 +604,15 @@ def handed_nothing?(type) = type == NOTHING || ((type in KeywordType) && type.ty
 # Held so, a field only widens, and the pass settles.
 def held_fields(before, made)
   mutable held = {}
-  before.each { |pair| held[pair[0]] = type_at(pair, 1) }
+  before.each { |field| held[field.name] = field.type }
   mutable widened = []
-  made.each do |pair|
-    earlier = held[pair[0]]
-    joined = earlier.nil? ? nil : joined_pair(earlier, type_at(pair, 1))
-    widened << [pair[0], (joined or type_at(pair, 1))]
+  made.each do |field|
+    earlier = held[field.name]
+    joined = earlier.nil? ? nil : joined_pair(earlier, field.type)
+    widened << field.with(type: (joined or field.type))
   end
-  made_keys = made.map { it[0] }
-  widened + before.reject { made_keys.include?(it[0]) }
+  made_keys = made.map { it.name }
+  widened + before.reject { made_keys.include?(it.name) }
 end
 
 # The one type a field made with these holds (#553), or nil where they do
@@ -642,8 +649,8 @@ def loop_scope(statement, walk, after)
   filled_arrays(walk.bindings, after.bindings)
 end
 
-# Every field the gathered calls made, as [its key, the types it was
-# handed], one entry for each field.
+# Every field the gathered calls made, as a MadeField, one for each
+# field.
 def made_fields(calls)
   # Each way a struct is made is read once, and a field's types are kept
   # at the field's place, found by one search of the keys (#537).
@@ -664,7 +671,7 @@ def made_fields(calls)
   end
   mutable fields = []
   keys.each_with_index do |key, place|
-    fields << [key, (types[place] or [])]
+    fields << MadeField.new(name: key, types: (types[place] or []))
   end
   fields
 end
@@ -701,7 +708,7 @@ def method_owners(shapes, structs)
   mutable names = []
   mutable owners = []
   shapes.each do |shape|
-    parts = shape[0].slice(0, shape[0].length - 1).split("#")
+    parts = shape.name.slice(0, shape.name.length - 1).split("#")
     owner = parts.first or ""
     name = parts.last or ""
     next unless parts.length == 2 && structs.include?(owner)
@@ -715,7 +722,7 @@ def method_owners(shapes, structs)
   end
   mutable bound = []
   names.each_with_index do |name, place|
-    bound << [any_method_key(name), MethodOwners.new(names: (owners[place] or []))]
+    bound << NamedType.new(name: any_method_key(name), type: MethodOwners.new(names: (owners[place] or [])))
   end
   bound
 end
@@ -1019,8 +1026,8 @@ def pin_program(written, core: nil, progress: nil)
   # methods answer, and each struct's name as the type it is.
   # And each def that yields but never reads what its block answers
   # (#671), which is handed a block that answers nothing.
-  unread = definitions.select { yields?(it.body) && yields_unread?(it.body, true) }.map { [unread_block_key(it.name), BooleanType.new] }
-  fixed = methods.shapes + method_owners(methods.shapes, structs.map { it.name }) + structs.map { [it.name, ClassType.new(name: it.name)] } + unread
+  unread = definitions.select { yields?(it.body) && yields_unread?(it.body, true) }.map { NamedType.new(name: unread_block_key(it.name), type: BooleanType.new) }
+  fixed = methods.shapes + method_owners(methods.shapes, structs.map { it.name }) + structs.map { NamedType.new(name: it.name, type: ClassType.new(name: it.name)) } + unread
   # Two passes. The first pins from the arguments whose types are known,
   # since `double(double(3))` cannot say its outer argument until `double`
   # itself is pinned, and takes a def that calls itself at the answer its
@@ -1144,13 +1151,13 @@ end
 # block before the answer is settled, since the answer may wait on the
 # block's.
 def pinned_answers(pinned)
-  answers = pinned.select { it.pinned? }.map { [it.key, it.answer] }
+  answers = pinned.select { it.pinned? }.map { NamedType.new(name: it.key, type: it.answer) }
   yielding = pinned.reject { it.block.nil? }
-  yielded = yielding.map { |found| [yields_key(found.name, found.arguments), YieldedTypes.new(types: found.block.parameters)] }
+  yielded = yielding.map { |found| NamedType.new(name: yields_key(found.name, found.arguments), type: YieldedTypes.new(types: found.block.parameters)) }
   # Everything pinning reads, it reads the way the native build runs it
   # (#503): the name that says so rides with the answers into every scope,
   # and is kept last, which is where inference looks for it.
-  answers + yielded + handed_arrays(pinned) + [[NATIVE_READING, BooleanType.new]]
+  answers + yielded + handed_arrays(pinned) + [NamedType.new(name: NATIVE_READING, type: BooleanType.new)]
 end
 
 # A yielding combination's block, or nil for a def that does not yield.
@@ -1326,7 +1333,7 @@ def round_entries(pinned, fields)
     outcome = found.reason.nil? ? "-> #{render_pinned_type(found.answer)}" : "not pinned, #{found.reason}"
     "#{found.key}#{handed} #{outcome}"
   end
-  combinations + fields.map { "#{it[0]}: #{render_pinned_type(type_at(it, 1))}" }
+  combinations + fields.map { "#{it.name}: #{render_pinned_type(it.type)}" }
 end
 
 # The time between two readings of the clock, which counts in
@@ -1444,18 +1451,18 @@ end
 def settled_fields(calls)
   mutable bindings = []
   made_fields(calls).each do |made|
-    types = unique_types(type_at(made, 1).select { concrete?(it) })
-    bindings << [made[0], (joined_field(types) or types[0])] unless types.empty?
+    types = unique_types(made.types.select { concrete?(it) })
+    bindings << NamedType.new(name: made.name, type: (joined_field(types) or types[0])) unless types.empty?
     # A field made only with an empty literal is that empty literal for
     # now (#607): read as it, a merge or an append onto the field says
     # what it holds, and the next round binds the field to that.
-    empty = type_at(made, 1).find { empty_literal?(it) }
-    bindings << [made[0], empty] if types.empty? && empty.some?
+    empty = made.types.find { empty_literal?(it) }
+    bindings << NamedType.new(name: made.name, type: empty) if types.empty? && empty.some?
   end
   # And each struct the program makes, by a name of its own (#572): an
   # `in` test for one it never makes is never true.
   calls_of(calls_by_name(calls), MAKING).map { made_key(type_at(type_at(it, 1), 0)) }.uniq.each do |key|
-    bindings << [key, BooleanType.new]
+    bindings << NamedType.new(name: key, type: BooleanType.new)
   end
   bindings
 end
@@ -1543,7 +1550,7 @@ def type_methods(nodes, core)
       own = methods.map { it.name }.reject { bound.include?(it) }
       body = method.body.map { on_self(it, own) }
       definitions << method.with(name: method_def_name(node.name, method.name), parameters: [receiver] + method.parameters, body: field_prelude(node.fields, method) + body)
-      shapes << [method_shape_key(node.name, method.name), parameters_shape(method.parameters, yields?(method.body))]
+      shapes << NamedType.new(name: method_shape_key(node.name, method.name), type: parameters_shape(method.parameters, yields?(method.body)))
     end
   end
   CoreMethods.new(definitions: definitions, shapes: shapes)

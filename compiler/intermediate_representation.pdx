@@ -300,9 +300,9 @@ end
 # as the entry function, `main`.
 struct IntermediateProgram
   functions
-  # The program's structs (#532), each as [its name, its fields as
-  # [name, type] pairs in the order written]: what the output writes
-  # into the binary for the runtime to free a struct and print one by.
+  # The program's structs (#532), each a StructLayout: what the output
+  # writes into the binary for the runtime to free a struct and print one
+  # by.
   structs
 end
 
@@ -429,6 +429,13 @@ struct LoweringContext
   pinned
 end
 
+# A struct as the output writes it into the binary (#532, #717): its
+# name, and its fields as NamedTypes in the order written.
+struct StructLayout
+  name
+  fields
+end
+
 # One arm of an `if` a name is bound to, ending in the binding.
 # Whether a statement always leaves as lowering builds it: a guard that
 # leaves where a name is nil, of a name that holds only nil (#635), or an
@@ -483,7 +490,7 @@ def field_offset(fields, place)
   mutable offset = 0
   fields.slice(0, place).each do |field|
     # A field that is only ever nil is kept as a maybe that is not there.
-    offset += (type_at(field, 1) in MaybeType) || type_at(field, 1) == NilType.new ? 2 : 1
+    offset += (field.type in MaybeType) || field.type == NilType.new ? 2 : 1
   end
   offset
 end
@@ -879,7 +886,7 @@ def lower_program(written, core: nil, progress: nil)
   end
   entry = lower_statements(statements, no_bindings, context)
   functions << IntermediateFunction.new(name: "main", key: nil, parameters: [], answer: NilType.new, locals: placed_locals(entry.bindings).reverse, body: entry.nodes, block: nil, returned: false)
-  IntermediateProgram.new(functions: functions, structs: pinned.structs.map { |made| [made.name, struct_fields(made, context)] })
+  IntermediateProgram.new(functions: functions, structs: pinned.structs.map { |made| StructLayout.new(name: made.name, fields: struct_fields(made, context)) })
 end
 
 # `held[from..to]` (#563): the run a range reads, or nil where the index
@@ -905,16 +912,16 @@ def lower_record(node, made, bindings, context)
   refuse_native("#{made.name}.new handed a value without its field's name", node) unless labelled.length == node.arguments.length
   fields = struct_fields(made, context)
   labelled.each do |argument|
-    refuse_native("#{made.name}.new handed #{argument.label}, which is not one of its fields", node) unless fields.any? { it[0] == argument.label }
+    refuse_native("#{made.name}.new handed #{argument.label}, which is not one of its fields", node) unless fields.any? { it.name == argument.label }
   end
   values = fields.map do |field|
-    argument = labelled.find { it.label == field[0] } or refuse_native("#{made.name}.new without #{field[0]}", node)
+    argument = labelled.find { it.label == field.name } or refuse_native("#{made.name}.new without #{field.name}", node)
     written = lower_value(argument.value, bindings, context)
-    type = type_at(field, 1)
-    refuse_native("a field, #{made.name}.#{field[0]}, that is #{with_article(written.type)}", node) unless native_type?(written.type) || written.type == NilType.new || empty_literal?(written.type)
+    type = field.type
+    refuse_native("a field, #{made.name}.#{field.name}, that is #{with_article(written.type)}", node) unless native_type?(written.type) || written.type == NilType.new || empty_literal?(written.type)
     # A value handed to a field that is a maybe of it is one that is
     # there, and nil is one that is not (#553).
-    fitted(written, type) or refuse_native("#{made.name}.#{field[0]} handed #{with_article(written.type)} where it is #{with_article(type)}", node)
+    fitted(written, type) or refuse_native("#{made.name}.#{field.name} handed #{with_article(written.type)} where it is #{with_article(type)}", node)
   end
   IntermediateRecord.new(type: StructType.new(name: made.name), fields: values)
 end
@@ -1402,13 +1409,13 @@ def lower_value(node, bindings, context)
     if plain_of(asked.type) in StructType
       made = context.structs.find { it.name == plain_of(asked.type).name }
       fields = made.nil? ? [] : struct_fields(made, context)
-      place = fields.find_index { it[0] == name }
+      place = fields.find_index { it.name == name }
       holder = (asked.type in MaybeType) ? IntermediateOpen.new(type: plain_of(asked.type), value: asked, name: name) : asked
       # Asked of one of several structs, the field is found by its name
       # in whichever the struct is (#572).
       shared = holder.type == ANY_STRUCT ? shared_field(name, context.answers) : nil
       return IntermediateSought.new(type: shared, record: holder, name: name) if shared.some?
-      return IntermediateField.new(type: type_at(type_at(fields, place), 1), record: holder, index: field_offset(fields, place)) if place.some?
+      return IntermediateField.new(type: fields[place].type, record: holder, index: field_offset(fields, place)) if place.some?
     end
     # Every other method is asked of the value, a maybe opened for it:
     # one the build writes out itself, or one the library holds (#560).
@@ -1469,18 +1476,18 @@ def lower_with(node, bindings, context)
   refuse_native("#{made.name}.with handed a value without its field's name", node) unless labelled.length == node.arguments.length
   fields = struct_fields(made, context)
   labelled.each do |argument|
-    refuse_native("#{made.name}.with handed #{argument.label}, which is not one of its fields", node) unless fields.any? { it[0] == argument.label }
+    refuse_native("#{made.name}.with handed #{argument.label}, which is not one of its fields", node) unless fields.any? { it.name == argument.label }
   end
   mutable values = []
   mutable place = 0
   fields.each do |field|
-    type = type_at(field, 1)
-    argument = labelled.find { it.label == field[0] }
+    type = field.type
+    argument = labelled.find { it.label == field.name }
     if argument.nil?
       values << IntermediateField.new(type: type, record: lower_value(node.receiver, bindings, context), index: field_offset(fields, place))
     else
       written = lower_value(argument.value, bindings, context)
-      values << (fitted(written, type) or refuse_native("#{made.name}.#{field[0]} handed #{with_article(written.type)} where it is #{with_article(type)}", node))
+      values << (fitted(written, type) or refuse_native("#{made.name}.#{field.name} handed #{with_article(written.type)} where it is #{with_article(type)}", node))
     end
     place += 1
   end
@@ -1750,7 +1757,7 @@ end
 # the type pinning settled for it. A field nothing ever made has none.
 def struct_fields(made, context)
   made.fields.map do |field|
-    [field, (binding_type(context.answers, field_key(made.name, field)) or UnknownType.new)]
+    NamedType.new(name: field, type: (binding_type(context.answers, field_key(made.name, field)) or UnknownType.new))
   end
 end
 
