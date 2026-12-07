@@ -285,3 +285,77 @@ fn the_report_built_natively_reads_back_what_the_seed_does() {
         );
     }
 }
+
+/// Builds one of the compiler's drivers with `script/build` and answers
+/// the binary's path.
+fn built_driver(name: &str) -> String {
+    let root = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
+    let built = Command::new(format!("{root}/script/build"))
+        .arg(format!("{root}/compiler/{name}.pdx"))
+        .env("PDX", env!("CARGO_BIN_EXE_pdx"))
+        .output()
+        .expect("failed to run script/build");
+    assert!(
+        built.status.success(),
+        "{name}.pdx should build: {}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    String::from_utf8(built.stdout).unwrap().trim().to_string()
+}
+
+/// The `.pdx` files directly inside each directory named, sorted.
+fn sources_in(directories: &[&str]) -> Vec<std::path::PathBuf> {
+    let root = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<_> = directories
+        .iter()
+        .flat_map(|directory| std::fs::read_dir(format!("{root}/{directory}")).unwrap())
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "pdx"))
+        .collect();
+    files.sort();
+    files
+}
+
+/// Each file run through a driver on the seed and through its native
+/// build, which must write the same and leave with the same status.
+fn holds_to_the_seed(name: &str, files: &[std::path::PathBuf]) {
+    let root = format!("{}/..", env!("CARGO_MANIFEST_DIR"));
+    let binary = built_driver(name);
+    for file in files {
+        let seed = Command::new(env!("CARGO_BIN_EXE_pdx"))
+            .arg(format!("{root}/compiler/{name}.pdx"))
+            .arg(file)
+            .output()
+            .expect("failed to run pdx");
+        let native = Command::new(&binary)
+            .arg(file)
+            .output()
+            .expect("failed to run the native driver");
+        assert_eq!(
+            native.status.code(),
+            seed.status.code(),
+            "native {name} leaves differently over {}: {}",
+            file.display(),
+            String::from_utf8_lossy(&native.stderr)
+        );
+        assert!(
+            native.stdout == seed.stdout,
+            "native {name} writes differently over {}",
+            file.display()
+        );
+    }
+}
+
+/// The tokenizer builds natively (#712): `tokenize.pdx`, over the
+/// compiler's own source and the core, writes the tokens the seed does.
+#[test]
+fn the_tokenizer_built_natively_writes_the_tokens_the_seed_does() {
+    holds_to_the_seed("tokenize", &sources_in(&["compiler", "core"]));
+}
+
+/// The inference dump builds natively (#712): `types.pdx`, over the
+/// fixtures, writes the types the seed does.
+#[test]
+fn the_inference_dump_built_natively_writes_the_types_the_seed_does() {
+    holds_to_the_seed("types", &sources_in(&["seed/tests/fixtures"]));
+}
