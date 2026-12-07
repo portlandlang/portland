@@ -1016,6 +1016,50 @@ pub unsafe extern "C" fn portland_system_read_file(path: *const StringBlock) -> 
     }
 }
 
+/// `System.monotonic_time` (ADR 0068): nanoseconds on the clock that only
+/// moves forward, as the seed reads it.
+#[unsafe(no_mangle)]
+pub extern "C" fn portland_system_monotonic_time() -> i64 {
+    let mut now = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `now` is a valid, writable timespec for the call's duration.
+    let status = unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
+    assert_eq!(status, 0, "clock_gettime failed");
+    now.tv_sec * 1_000_000_000 + now.tv_nsec
+}
+
+/// `System.write_file(path, content)` (ADR 0068), made as a statement
+/// (#709): the file holds the content. A write that fails is passed over,
+/// as the seed passes over the failure no one reads.
+///
+/// # Safety
+/// `path` and `content` point at live Strings, whose bytes are UTF-8.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn portland_system_write_file(
+    path: *const StringBlock,
+    content: *const StringBlock,
+) {
+    let path = unsafe { std::str::from_utf8_unchecked(bytes_of(path)) };
+    let _ = std::fs::write(path, unsafe { bytes_of(content) });
+}
+
+/// `System.write_standard_error(text)` (ADR 0068), made as a statement
+/// (#709): the text as given, on standard error, after what `puts` has
+/// written so far.
+///
+/// # Safety
+/// `text` points at a live String.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn portland_system_write_standard_error(text: *const StringBlock) {
+    use std::io::Write;
+    unsafe {
+        libc::fflush(__stdoutp);
+    }
+    let _ = std::io::stderr().write_all(unsafe { bytes_of(text) });
+}
+
 // The core's files, baked in at build by `build.rs` (#591).
 include!(concat!(env!("OUT_DIR"), "/core_files.rs"));
 

@@ -1,0 +1,8 @@
+# Writing a file, writing to standard error, and the clock (#709), each a
+# statement whose answer no one reads. The file written is read back.
+path = "/tmp/portland_native_system_writing.txt"
+System.write_file(path, "written\n")
+puts(System.read_file(path) or "nothing there")
+System.write_standard_error("to standard error\n")
+started = System.monotonic_time
+puts System.monotonic_time >= started

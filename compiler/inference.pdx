@@ -2261,6 +2261,12 @@ def synthesize_call(node, types)
   if node.name == "core_source" && (node.receiver in IdentifierNode) && node.receiver.name == "System" && native_reading?(types)
     return StringType.new
   end
+  # `System.write_file` and `System.write_standard_error` answer what they
+  # wrote or a failure. The native build compiles each as a statement no
+  # one reads the answer of, so there it answers nothing (#709).
+  if %w[write_file write_standard_error].include?(node.name) && (node.receiver in IdentifierNode) && node.receiver.name == "System" && native_reading?(types)
+    return NOTHING
+  end
   return type_function_answer(node) if builtin_type_function?(node, types)
   receiver = synthesize(node.receiver, types)
   # A method the core writes for the receiver's type is a def of its own
