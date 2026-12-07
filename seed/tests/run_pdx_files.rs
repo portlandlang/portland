@@ -1772,9 +1772,15 @@ fn portland_intermediate_refuses_what_the_native_slice_does_not_hold() {
             "source = System.read_file(\"x\")\n",
             format!("{compiles} — System.read_file read without an or beside it — it answers a failure where the file cannot be read, and a failure on line 1 is unbuilt (#443)"),
         ),
+        // A write builds as a statement alone, where no one reads the
+        // failure it may answer (#709).
         (
-            "System.write_file(\"x\", \"y\")\n",
-            format!("{compiles} — System.write_file on line 1 is unbuilt (#443)"),
+            "written = System.write_file(\"x\", \"y\")\n",
+            format!("{compiles} — System.write_file read for its value — it answers a failure where it cannot write, and a failure on line 1 is unbuilt (#443)"),
+        ),
+        (
+            "System.entropy(4)\n",
+            format!("{compiles} — System.entropy on line 1 is unbuilt (#443)"),
         ),
         // A def called a way its parameters do not take (#536).
         (
