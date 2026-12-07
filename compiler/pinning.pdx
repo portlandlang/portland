@@ -328,10 +328,6 @@ end
 # The name of the combination a gathered call asks for.
 def call_key(call) = combination_key(call.name, call.arguments, call.handed, call.leaves)
 
-# A call gathered with what it hands and no block (#717): a call by
-# name, a `yield`, or a `return`.
-def called_with(name, arguments) = PinnedCall.new(name: name, arguments: arguments, handed: nil, leaves: false, made: nil)
-
 # A def as one way of calling it has it (#536): `placed` handed by place
 # and `named` by name. Its parameters are the ones handed over, by place
 # and then by name in the order written, and each parameter left out is
@@ -369,6 +365,10 @@ def called_definition(definition, placed, named)
   parameters = ordered.map { IdentifierNode.new(kind: "identifier", name: it.name, line: definition.line) }
   definition.with(parameters: parameters, body: defaulted + definition.body)
 end
+
+# A call gathered with what it hands and no block (#717): a call by
+# name, a `yield`, or a `return`.
+def called_with(name, arguments) = PinnedCall.new(name: name, arguments: arguments, handed: nil, leaves: false, made: nil)
 
 # Gathered calls sorted by the name each calls (#537), each way of
 # calling a name kept once. A lookup by name is then one search of the
