@@ -262,7 +262,7 @@ end
 # spellings and wear the quotes, an empty contract says so in words.
 def render_parameters(entries)
   return "" if entries.empty?
-  "(" + entries.map { "#{it[0]}: #{render_entry(type_at(it, 1))}" }.join(", ") + ")"
+  "(" + entries.map { "#{it.name}: #{render_entry(it.entry)}" }.join(", ") + ")"
 end
 
 def render_refusal(refusal)
