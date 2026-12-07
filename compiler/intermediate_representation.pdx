@@ -1078,6 +1078,18 @@ def lower_system(node, bindings, context, root)
     refuse_native("System.core_source of #{with_article(named.type)}", node) unless named.type == StringType.new
     return IntermediateSystem.new(type: StringType.new, name: "core_source", arguments: [named])
   end
+  if node.name == "monotonic_time" && node.arguments.empty?
+    return IntermediateSystem.new(type: IntegerType.new, name: "monotonic_time", arguments: [])
+  end
+  # A write answers what it wrote or a failure, and a failure is unbuilt,
+  # so it builds only as a statement, where no one reads the answer and
+  # a write that fails is passed over, as the seed passes it over (#709).
+  if (node.name == "write_file" && node.arguments.length == 2) || (node.name == "write_standard_error" && node.arguments.length == 1)
+    refuse_native("System.#{node.name} read for its value — it answers a failure where it cannot write, and a failure", node) unless root == "statement"
+    handed = node.arguments.map { lower_value(it, bindings, context) }
+    handed.each { refuse_native("System.#{node.name} of #{with_article(it.type)}", node) unless it.type == StringType.new }
+    return IntermediateSystem.new(type: NOTHING, name: node.name, arguments: handed)
+  end
   refuse_native("System.#{node.name}", node)
 end
 
@@ -1160,9 +1172,10 @@ def lower_value(node, bindings, context)
     end
     refuse_native("an in test of anything but a local", node) unless subject in IdentifierNode
     tested = lower_value(subject, bindings, inner)
-    wanted = native_type_named(pattern.name) or refuse_native("an in test for #{pattern.name}", node)
     refuse_native("an in test of #{with_article(tested.type)}", node) if tested.type in MaybeType
-    matches = wanted == ["array"] ? (tested.type in ArrayType) : tested.type == wanted
+    # The type held settles it, as it settles the test for pinning (#709).
+    matches = builtin_type_holds?(pattern.name, tested.type)
+    refuse_native("an in test for #{pattern.name}", node) if matches.nil?
     IntermediateConstant.new(type: BooleanType.new, value: matches)
   # `nil` has no type of its own to be held as; what it is bound to, or
   # answered as, makes it a maybe that is not there (#505).
@@ -1532,18 +1545,6 @@ end
 def native_type?(type)
   return native_value?(type.inner) if type in MaybeType
   native_value?(type)
-end
-
-# The type a builtin type's name is, as an `in` test names it: for an
-# array, any array. Nil for a name the native build holds no type for.
-def native_type_named(name)
-  case name
-  when "Array" then ["array"]
-  when "Boolean" then BooleanType.new
-  when "Integer" then IntegerType.new
-  when "String" then StringType.new
-  else nil
-  end
 end
 
 def native_value?(type)

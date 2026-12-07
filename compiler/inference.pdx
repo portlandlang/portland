@@ -633,6 +633,23 @@ def builtin_type_function?(node, types)
   answered == UnknownType.new || answered == ClassType.new(name: receiver.name)
 end
 
+# Whether a value of a settled type is of the builtin type named, as an
+# `in` test asks (#709): an array of any element is an Array, a Hash of
+# any pair a Hash. Nil where the type does not settle it: a maybe, one of
+# several structs, a type that holds an unknown, or a name no builtin
+# type has.
+def builtin_type_holds?(name, held)
+  return nil unless %w[Array Boolean Hash Integer String].include?(name)
+  return nil if (held in MaybeType) || held == ANY_STRUCT || held == NilType.new || holds_unknown?(held)
+  case name
+  when "Array"   then held in ArrayType
+  when "Boolean" then held == BooleanType.new
+  when "Hash"    then held in HashType
+  when "Integer" then held == IntegerType.new
+  else held == StringType.new
+  end
+end
+
 # Whether the type's builtin of that name takes a block (`map/0&`) —
 # takes one, not needs one: `count/0-1&` counts without.
 def builtin_yields?(type, name)
@@ -1896,8 +1913,10 @@ def settled_test(test, types)
   pattern = test.pattern
   return nil unless (subject in IdentifierNode) && (pattern in StructPatternNode) && pattern.fields.empty?
   held = synthesize_name(subject.name, types)
-  # Only of a struct the program declares: a builtin type's name is bound
-  # nowhere, and its tests are the build's to settle elsewhere.
+  # A builtin type's name is bound nowhere, and the type held settles it
+  # (#709), so an arm handing on a type it is not is never pinned.
+  return builtin_type_holds?(pattern.name, held) if binding_type(types, pattern.name).nil?
+  # Otherwise only of a struct the program declares.
   return nil unless binding_type(types, pattern.name) == ClassType.new(name: pattern.name)
   # A struct the program never makes is one no value is.
   return false if binding_type(types, made_key(pattern.name)).nil?
@@ -2261,6 +2280,12 @@ def synthesize_call(node, types)
   # carries, so it is always there (#591).
   if node.name == "core_source" && (node.receiver in IdentifierNode) && node.receiver.name == "System" && native_reading?(types)
     return StringType.new
+  end
+  # `System.write_file` and `System.write_standard_error` answer what they
+  # wrote or a failure. The native build compiles each as a statement no
+  # one reads the answer of, so there it answers nothing (#709).
+  if %w[write_file write_standard_error].include?(node.name) && (node.receiver in IdentifierNode) && node.receiver.name == "System" && native_reading?(types)
+    return NOTHING
   end
   return type_function_answer(node) if builtin_type_function?(node, types)
   receiver = synthesize(node.receiver, types)

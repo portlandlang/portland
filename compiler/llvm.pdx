@@ -151,7 +151,10 @@ LLVM_PRELUDE = [
   "declare void @portland_start(i32, ptr)",
   "declare ptr @portland_system_arguments()",
   "declare ptr @portland_system_core_source(ptr)",
+  "declare i64 @portland_system_monotonic_time()",
   "declare ptr @portland_system_read_file(ptr)",
+  "declare void @portland_system_write_file(ptr, ptr)",
+  "declare void @portland_system_write_standard_error(ptr)",
   "declare ptr @portland_struct_new(ptr)",
   "declare void @portland_struct_release(ptr)",
   "declare ptr @portland_struct_to_string(ptr)",
@@ -1231,6 +1234,22 @@ def llvm_value(emitter, value)
   # carries; the name asked with is let go of the same way.
   in IntermediateSystem(type:, name:, arguments:)
     return llvm_named(emitter, "call ptr @portland_system_arguments()") if name == "arguments"
+    return llvm_named(emitter, "call i64 @portland_system_monotonic_time()") if name == "monotonic_time"
+    # A write is made for what it does (#709). What it is handed is let
+    # go of once it has written.
+    if name == "write_file" || name == "write_standard_error"
+      mutable written = emitter
+      mutable operands = []
+      arguments.each do |argument|
+        handed = llvm_value(written, argument)
+        written = handed.emitter
+        operands = operands + [handed.operand]
+      end
+      called = llvm_line(written, "call void @portland_system_#{name}(#{operands.map { "ptr #{it}" }.join(", ")})")
+      mutable released = called
+      operands.each { released = llvm_drop(released, StringType.new, it) }
+      return LLVMValue.new(emitter: released, operand: "")
+    end
     named = llvm_value(emitter, arguments[0])
     if name == "core_source"
       carried = llvm_named(named.emitter, "call ptr @portland_system_core_source(ptr #{named.operand})")
