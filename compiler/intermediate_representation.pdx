@@ -22,6 +22,12 @@ require_relative "pinning"
 # What a `case` the native build does not hold is called (#558).
 UNBUILT_CASE = "a case whose subject is more than a name or a field, or whose when names more than literals,"
 
+# A value a call hands by name (#717): the label, and the value lowered.
+struct HandedByName
+  label
+  value
+end
+
 # `name << value` on a local that holds an array: the local then holds
 # the array with the value after its last element. Values never mutate,
 # so an array another name holds is copied first, which the runtime
@@ -393,11 +399,11 @@ struct Lowered
 end
 
 # What lowering needs beside the statement in hand: the functions' answers
-# as bindings, their parameter counts by name, and whether the function
+# as bindings, the names of the defs pinned, and whether the function
 # being lowered answers nothing, where a bare `return` is its way out.
 struct LoweringContext
   answers
-  arities
+  def_names
   procedure
   # Whether the statement in hand is inside a loop, where `break` and
   # `next` have somewhere to go.
@@ -634,7 +640,7 @@ def lower_block(block, handed, bindings, context)
   # handed stays what a `yield` reaches.
   # A local the block binds holds one type through the block (#572), as
   # a def's do through the def.
-  settled = settled_start(block.body, start, yielding_answers(context.answers, context.yielding), context.arities.map { it[0] })
+  settled = settled_start(block.body, start, yielding_answers(context.answers, context.yielding), context.def_names)
   inside = context.with(procedure: handed.answer == NOTHING, looping: false, inside_block: true, answer: handed.answer, pinned: settled)
   lowered = lower_body(block.body, block, "a block", start, handed.answer, inside)
   locals = placed_locals(bindings_hash(lowered.bindings).reject { |name, type| binding_type(start, name).some? })
@@ -724,8 +730,7 @@ def lower_body(body, owner, what, bindings, answer, context)
 end
 
 def lower_call(node, name, arguments, bindings, context, root)
-  arity = context.arities.assoc(name)
-  refuse_native("a call to #{name}", node) if arity.nil?
+  refuse_native("a call to #{name}", node) unless context.def_names.include?(name)
   below = context.with(root: nil)
   # What the call hands over by place, and then by name in the names'
   # own order (#536), which is how the combination is named.
@@ -733,17 +738,17 @@ def lower_call(node, name, arguments, bindings, context, root)
   # An empty array handed over is the array the def's other calls hand
   # it in that place (#572), as pinning read it.
   written_placed = arguments.reject { it in KeywordArgumentNode }.map { lower_value(it, bindings, below) }
-  written_named = arguments.select { it in KeywordArgumentNode }.sort_by { it.label }.map { [it.label, lower_value(it.value, bindings, below)] }
-  types = filled_arguments(name, written_placed.map { it.type } + written_named.map { KeywordType.new(label: it[0], type: type_at(it, 1).type) }, scope)
+  written_named = arguments.select { it in KeywordArgumentNode }.sort_by { it.label }.map { HandedByName.new(label: it.label, value: lower_value(it.value, bindings, below)) }
+  types = filled_arguments(name, written_placed.map { it.type } + written_named.map { KeywordType.new(label: it.label, type: it.value.type) }, scope)
   mutable placed = []
   written_placed.each do |value|
     placed << (empty_literal?(value.type) ? value.with(type: (type_at(types, placed.length) or value.type)) : value)
   end
   mutable named = []
-  written_named.each do |pair|
-    value = type_at(pair, 1)
-    filled = type_at(types, placed.length + named.length) or KeywordType.new(label: pair[0], type: value.type)
-    named << [pair[0], (empty_literal?(value.type) ? value.with(type: filled.type) : value)]
+  written_named.each do |handed|
+    value = handed.value
+    filled = type_at(types, placed.length + named.length) or KeywordType.new(label: handed.label, type: value.type)
+    named << handed.with(value: (empty_literal?(value.type) ? value.with(type: filled.type) : value))
   end
   # A def called by its bare name is a name and not a call, and is
   # handed no block.
@@ -761,8 +766,8 @@ def lower_call(node, name, arguments, bindings, context, root)
   # The function takes what is handed by place and then what is handed
   # by name, in the order the def writes those parameters.
   by_name = found.parameters.slice(placed.length, found.parameters.length - placed.length).map do |parameter|
-    handed_by_name = named.assoc(parameter.name) or refuse_native("a call to #{name} without #{parameter.name}", node)
-    type_at(handed_by_name, 1)
+    handed_by_name = named.find { it.label == parameter.name } or refuse_native("a call to #{name} without #{parameter.name}", node)
+    handed_by_name.value
   end
   # A parameter that is nil is handed nothing (#572).
   kept = handed_values(placed + by_name, found.parameters)
@@ -807,7 +812,7 @@ def lower_function(definition, found, context)
     refuse_native("a parameter that is #{with_article(parameter.type)}", definition) unless native_type?(parameter.type) || parameter.type == NilType.new
   end
   refuse_native("a def answering #{with_article(found.answer)}", definition) unless found.answer == NOTHING || native_type?(found.answer)
-  names = context.arities.map { it[0] }
+  names = context.def_names
   settled = settled_start(definition.body, found.parameters, yielding_answers(context.answers, found.block), names)
   inside = context.with(procedure: found.answer == NOTHING, yielding: found.block, answer: found.answer, home: found.answer, pinned: settled)
   lowered = lower_body(definition.body, definition, "a def", pairs_as_bindings(found.parameters), found.answer, inside)
@@ -878,7 +883,7 @@ def lower_program(written, core: nil, progress: nil)
   # Types are still read with every combination pinning settled: what a
   # local holds was worked out with them all.
   typed = named.select { it.pinned? }
-  context = LoweringContext.new(answers: pairs_as_bindings(pinned.shapes + pinned_answers(typed)), arities: unique_types(typed.map { [it.name, it.parameters.length] }), procedure: false, looping: false, combinations: called, structs: pinned.structs, yielding: nil, inside_block: false, answer: nil, home: nil, root: nil, pinned: pinned.bindings)
+  context = LoweringContext.new(answers: pairs_as_bindings(pinned.shapes + pinned_answers(typed)), def_names: typed.map { it.name }.uniq, procedure: false, looping: false, combinations: called, structs: pinned.structs, yielding: nil, inside_block: false, answer: nil, home: nil, root: nil, pinned: pinned.bindings)
   build_note(progress, "lowering: #{called.length} combinations of #{unique_types(called.map { it.name }).length} defs") if progress.some?
   mutable functions = []
   called.each do |found|
@@ -1307,7 +1312,7 @@ def lower_value(node, bindings, context)
     IntermediateIndex.new(type: MaybeType.new(inner: held.type.element), array: held, index: position)
   in CallNode(name:, arguments:)
     # `inspect(value)` (#501), where the program has no def of that name.
-    if name == "inspect" && arguments.length == 1 && node.block.nil? && context.arities.none? { it[0] == name }
+    if name == "inspect" && arguments.length == 1 && node.block.nil? && !context.def_names.include?(name)
       return inspected(lower_value(arguments[0], bindings, inner), node)
     end
     called = lower_call(node, name, arguments, bindings, inner, context.root)

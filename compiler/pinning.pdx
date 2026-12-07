@@ -432,8 +432,6 @@ end
 def checked_together(wanted, answers, names, before, mentions)
   mutable earlier = {}
   before.each { |found| earlier[found.key] = found if found.pinned? }
-  mutable named = {}
-  mentions.each { |pair| named[pair[0]] = type_at(pair, 1) }
   mutable standing = wanted.map { |one| (one.kept or earlier[combination_key(one.definition.name, one.arguments, one.handed, one.leaves)] or pin_combination(one.definition, one.arguments, one.handed, one.leaves, answers, names, false)) }
   mutable asked = wanted.map { it.kept.nil? }
   while asked.include?(true)
@@ -455,7 +453,7 @@ def checked_together(wanted, answers, names, before, mentions)
     standing = checked
     # A method is named by what follows its type's name.
     touched = (dropped + dropped.map { (it.split("#").last or it) }).uniq
-    asked = wanted.map { |one| touched.include?(one.definition.name) || !(named[one.definition.name] or []).intersection(touched).empty? }
+    asked = wanted.map { |one| touched.include?(one.definition.name) || !(mentions[one.definition.name] or []).intersection(touched).empty? }
   end
   standing
 end
@@ -473,13 +471,19 @@ def constants_as_defs(nodes)
   end
 end
 
-# Every def beside the names its body mentions (#537). A def reads an
+# Every def's name, as a Hash key, to the names its body mentions (#537,
+# #717). A def reads an
 # answer, a field, or what a block is handed only by a name it writes,
 # save for the two a value is written out by, which every def is taken to
 # mention. Its own name is not among them unless it calls itself: what a
 # combination was pinned as is held beside it, and compared.
 def definition_mentions(definitions)
-  definitions.map { [it.name, (mentioned_names(it.body) + %w[inspect to_s]).uniq] }
+  # The first def of a name is the one read (#717).
+  mutable mentions = {}
+  definitions.each do |definition|
+    mentions[definition.name] = (mentioned_names(definition.body) + %w[inspect to_s]).uniq unless mentions.key?(definition.name)
+  end
+  mentions
 end
 
 # A body that may not be there, each statement read by `on_self`.
@@ -814,19 +818,12 @@ end
 # as pinning and lowering make a def's parameters and a round's answers
 # (#607), from one Hash, or as they are. Only the hosted compiler pins
 # and lowers, so only they take a list; inference and the checker take
-# layers alone. Each is a NamedType (#717); a pair is read as one until
-# every list is made of them.
+# layers alone. Each in a list is a NamedType (#717).
 def pairs_as_bindings(types)
   return types if types in Bindings
   return layer_of(types) if types in Hash
   mutable named = {}
-  types.reverse.each do |entry|
-    if entry in NamedType
-      named[entry.name] = entry.type
-    else
-      named[entry[0]] = type_at(entry, 1)
-    end
-  end
+  types.reverse.each { named[it.name] = it.type }
   layer_of(named)
 end
 
@@ -1585,11 +1582,10 @@ end
 # of the names every other changed entry goes by. `keys` is the
 # combinations its body calls.
 def unaffected?(name, keys, changed, mentions)
-  found = mentions.assoc(name)
-  return false if found.nil?
+  mentioned = mentions[name]
+  return false if mentioned.nil?
   return false if changed.owners.include?(name)
   return false unless keys.intersection(changed.keys).empty?
-  mentioned = type_at(found, 1)
   mentioned.intersection(changed.names).empty?
 end
 
