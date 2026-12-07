@@ -92,11 +92,6 @@ struct CoreMethods
   shapes
 end
 
-# What a walk over statements has gathered: the bindings in scope, and the
-# calls seen, each as [def name, argument types, what the block it was
-# handed answers or nil, whether that block can leave]. A `yield` is
-# gathered the same way, under the name `yield`, with what it hands over,
-# and a `return` under the name `return`, with what it answers.
 # One round's gathering (#537): the walk with every call in it, each
 # combination's own calls, and how many bodies were walked to get them.
 struct GatheredRound
@@ -115,11 +110,20 @@ struct MadeField
   types
 end
 
+# A struct a `new` or a `with` made (#717): its name, and what it hands
+# each field it names, as NamedTypes.
+struct Making
+  name
+  fields
+end
+
 struct NamedCalls
   names
   calls
 end
 
+# What a walk over statements has gathered: the bindings in scope, and the
+# calls seen, each a PinnedCall.
 struct PinWalk
   bindings
   calls
@@ -133,6 +137,18 @@ struct PinnedBlock
   answer
   reason
   leaves
+end
+
+# One call a walk gathered (#717): the def's name, or `yield`, `return`,
+# or a making; the types it hands; what the block it was handed answers,
+# or nil; whether that block can leave; and for a making, the struct
+# made, as a Making.
+struct PinnedCall
+  name
+  arguments
+  handed
+  leaves
+  made
 end
 
 # One combination of a def's types (ADR 0097): its parameters as [name,
@@ -255,7 +271,7 @@ end
 # in the body gathered as one that leaves from inside a block (#523).
 # `before` is how many calls were gathered ahead of the body.
 def block_returns(calls, before)
-  inside = calls.slice(before, calls.length - before).map { it[0] == PLAIN_RETURN ? [RETURN] + it.slice(1, it.length - 1) : it }
+  inside = calls.slice(before, calls.length - before).map { it.name == PLAIN_RETURN ? it.with(name: RETURN) : it }
   calls.slice(0, before) + inside
 end
 
@@ -310,7 +326,11 @@ def build_note(started, message)
 end
 
 # The name of the combination a gathered call asks for.
-def call_key(call) = combination_key(call[0], type_at(call, 1), type_at(call, 2), type_at(call, 3) == true)
+def call_key(call) = combination_key(call.name, call.arguments, call.handed, call.leaves)
+
+# A call gathered with what it hands and no block (#717): a call by
+# name, a `yield`, or a `return`.
+def called_with(name, arguments) = PinnedCall.new(name: name, arguments: arguments, handed: nil, leaves: false, made: nil)
 
 # A def as one way of calling it has it (#536): `placed` handed by place
 # and `named` by name. Its parameters are the ones handed over, by place
@@ -332,23 +352,22 @@ def called_definition(definition, placed, named)
       if named.include?(parameter.name)
         handed << parameter
       else
-        defaulted << [parameter, parameter.default]
+        defaulted << AssignmentNode.new(kind: "assignment", name: parameter.name, value: parameter.default, rebindable: true, line: definition.line)
       end
     else
       if place < placed
         handed << parameter
       else
-        defaulted << [parameter, (parameter in AssignmentNode) ? parameter.value : nil]
+        defaulted << AssignmentNode.new(kind: "assignment", name: parameter.name, value: ((parameter in AssignmentNode) ? parameter.value : nil), rebindable: true, line: definition.line)
       end
       place += 1
     end
   end
-  return nil if defaulted.any? { type_at(it, 1).nil? }
+  return nil if defaulted.any? { it.value.nil? }
   # By place first, then by name: the order a call's arguments arrive in.
   ordered = handed.reject { it in KeywordParameterNode } + handed.select { it in KeywordParameterNode }
   parameters = ordered.map { IdentifierNode.new(kind: "identifier", name: it.name, line: definition.line) }
-  prelude = defaulted.map { AssignmentNode.new(kind: "assignment", name: it[0].name, value: type_at(it, 1), rebindable: true, line: definition.line) }
-  definition.with(parameters: parameters, body: prelude + definition.body)
+  definition.with(parameters: parameters, body: defaulted + definition.body)
 end
 
 # Gathered calls sorted by the name each calls (#537), each way of
@@ -358,9 +377,9 @@ def calls_by_name(calls)
   mutable names = []
   mutable sorted = []
   calls.each do |call|
-    place = names.index(call[0])
+    place = names.index(call.name)
     if place.nil?
-      names << call[0]
+      names << call.name
       sorted << [call]
     else
       held = sorted[place] or []
@@ -633,9 +652,9 @@ end
 # which the block's parameters are read from.
 def keys_read(calls, names)
   mutable keys = []
-  calls.select { names.include?(it[0]) }.each do |call|
+  calls.select { names.include?(it.name) }.each do |call|
     keys << call_key(call)
-    keys << yields_key(call[0], type_at(call, 1)) if type_at(call, 2).some?
+    keys << yields_key(call.name, call.arguments) if call.handed.some?
   end
   keys.uniq
 end
@@ -657,15 +676,15 @@ def made_fields(calls)
   mutable keys = []
   mutable types = []
   calls_of(calls_by_name(calls), MAKING).each do |call|
-    made = type_at(call, 1)
-    type_at(made, 1).each do |handed|
-      key = field_key(made[0], handed[0])
+    made = call.made or panic("pinning: a making gathered without its struct")
+    made.fields.each do |handed|
+      key = field_key(made.name, handed.name)
       place = keys.index(key)
       if place.nil?
         keys << key
-        types << [type_at(handed, 1)]
+        types << [handed.type]
       else
-        types[place] = (types[place] or []) + [type_at(handed, 1)]
+        types[place] = (types[place] or []) + [handed.type]
       end
     end
   end
@@ -675,6 +694,10 @@ def made_fields(calls)
   end
   fields
 end
+
+# A struct made by `new` or `with`, gathered as a call (#717): what it
+# hands each field it names.
+def making(name, fields) = PinnedCall.new(name: MAKING, arguments: [], handed: nil, leaves: false, made: Making.new(name: name, fields: fields))
 
 # Every name written anywhere in a body (#537): a name read, a call, a
 # method, and a keyword's label.
@@ -842,7 +865,7 @@ def pin_block_call(node, walk, answers, names)
   end
   walked = walked_block(node.block.body, current.with(bindings: inner), answers, names)
   kept = unnarrowed(current.bindings, outer_bindings(current.bindings, walked.bindings))
-  PinWalk.new(bindings: kept, calls: block_returns(walked.calls, current.calls.length) + [[node.name, arguments, answer, leaves]])
+  PinWalk.new(bindings: kept, calls: block_returns(walked.calls, current.calls.length) + [PinnedCall.new(name: node.name, arguments: arguments, handed: answer, leaves: leaves, made: nil)])
 end
 
 # One combination of a def's types: its parameters from the arguments,
@@ -899,16 +922,16 @@ def pin_combinations(definitions, calls, answers, names, strict, changed, mentio
   sorted = calls_by_name(calls)
   definitions.each do |definition|
     sites = calls_of(sorted, definition.name)
-    met = unique_types(sites.map { [type_at(it, 1), type_at(it, 2), type_at(it, 3) == true] })
+    met = unique_types(sites)
     met.each do |combination|
-      arguments = type_at(combination, 0)
-      handed = type_at(combination, 1)
+      arguments = combination.arguments
+      handed = combination.handed
       # An empty array handed over is pinned as it is (#591): a def that
       # answers what it was handed, grown, says through its answer what
       # the array holds, and the call that hands it back is then pinned
       # with that. Only what the program reaches is built.
       next unless arguments.all? { concrete?(it) || pinned_empty?(it) } && (handed.nil? || concrete?(handed))
-      leaves = type_at(combination, 2)
+      leaves = combination.leaves
       key = combination_key(definition.name, arguments, handed, leaves)
       # Kept as the round before pinned it where nothing its body read
       # has changed: its body's calls say which answers that was.
@@ -978,8 +1001,8 @@ def pin_expression(node, walk, answers, names)
     reading = with_bindings(answers, current.bindings)
     made = synthesize(node.receiver, reading)
     if made in ClassType
-      handed = node.arguments.select { it in KeywordArgumentNode }.map { [it.label, synthesize(it.value, reading)] }
-      current = current.with(calls: current.calls + [[MAKING, [made.name, handed], nil, false]]) unless handed.any? { type_at(it, 1) == NOTHING }
+      handed = node.arguments.select { it in KeywordArgumentNode }.map { NamedType.new(name: it.label, type: synthesize(it.value, reading)) }
+      current = current.with(calls: current.calls + [making(made.name, handed)]) unless handed.any? { it.type == NOTHING }
     end
   end
   # `with` hands a field its value as `new` does (#576), so what it hands
@@ -988,23 +1011,23 @@ def pin_expression(node, walk, answers, names)
     reading = with_bindings(answers, current.bindings)
     asked = synthesize(node.receiver, reading)
     if asked in StructType
-      handed = node.arguments.select { it in KeywordArgumentNode }.map { [it.label, synthesize(it.value, reading)] }
-      current = current.with(calls: current.calls + [[MAKING, [asked.name, handed], nil, false]]) unless handed.any? { type_at(it, 1) == NOTHING }
+      handed = node.arguments.select { it in KeywordArgumentNode }.map { NamedType.new(name: it.label, type: synthesize(it.value, reading)) }
+      current = current.with(calls: current.calls + [making(asked.name, handed)]) unless handed.any? { it.type == NOTHING }
     end
   end
   if (node in CallNode) && names.include?(node.name)
     scope = with_bindings(answers, current.bindings)
     handed = native_argument_types(node.arguments, scope)
-    current = current.with(calls: current.calls + [[node.name, filled_arguments(node.name, handed, scope), nil, false]]) unless handed.any? { handed_nothing?(it) }
+    current = current.with(calls: current.calls + [called_with(node.name, filled_arguments(node.name, handed, scope))]) unless handed.any? { handed_nothing?(it) }
   end
   if node in YieldNode
     scope = with_bindings(answers, current.bindings)
-    current = current.with(calls: current.calls + [[YIELD, node.values.map { synthesize(it, scope) }, nil, false]])
+    current = current.with(calls: current.calls + [called_with(YIELD, node.values.map { synthesize(it, scope) })])
   end
   # A def with no parameters is called by its bare name, which parses as a
   # name and not as a call; a local of that name would be the local.
   if (node in IdentifierNode) && names.include?(node.name) && binding_type(current.bindings, node.name).nil?
-    current = current.with(calls: current.calls + [[node.name, [], nil, false]])
+    current = current.with(calls: current.calls + [called_with(node.name, [])])
   end
   children_of(node).each do |child|
     current = pin_statement(child, current, answers, names)
@@ -1046,7 +1069,7 @@ def pin_program(written, core: nil, progress: nil)
   definitions.each do |definition|
     combinations = pinned.select { it.name == definition.name }
     if combinations.empty? && own.include?(definition)
-      reason = walk.calls.any? { it[0] == definition.name } ? "it is called with a value whose type is not known" : "nothing calls it"
+      reason = walk.calls.any? { it.name == definition.name } ? "it is called with a value whose type is not known" : "nothing calls it"
       listed << PinnedDef.new(name: definition.name, key: nil, arguments: [], definition: definition, parameters: [], answer: UnknownType.new, reason: reason, block: nil, answers_nil: false)
     else
       listed += combinations
@@ -1071,9 +1094,9 @@ def pin_statement(statement, walk, answers, names)
   # A `return` is gathered with what it answers, wherever it is written:
   # one inside a block leaves the def as one outside it does (#523).
   in ReturnNode(value:)
-    return walk.with(calls: walk.calls + [[PLAIN_RETURN, [NilType.new], nil, false]]) if value.nil?
+    return walk.with(calls: walk.calls + [called_with(PLAIN_RETURN, [NilType.new])]) if value.nil?
     seen = pin_expression(value, walk, answers, names)
-    seen.with(calls: seen.calls + [[PLAIN_RETURN, [synthesize(value, with_bindings(answers, seen.bindings))], nil, false]])
+    seen.with(calls: seen.calls + [called_with(PLAIN_RETURN, [synthesize(value, with_bindings(answers, seen.bindings))])])
   # What a guard in a loop's body proved of a name holds no further than
   # the body (#572).
   # An array that goes in empty and is appended to in the body is that
@@ -1171,7 +1194,7 @@ def pinned_block(definition, parameters, handed, leaves, answers, names, strict)
   reason = "it yields, and one call hands it no block" if handed.nil?
   answer = handed or UnknownType.new
   walked = pin_statements(definition.body, PinWalk.new(bindings: pairs_as_bindings(parameters), calls: []), with_bindings(answers, yield_bindings(answer, leaves)), names)
-  yields = walked.calls.select { it[0] == YIELD }.map { type_at(it, 1) }
+  yields = walked.calls.select { it.name == YIELD }.map { it.arguments }
   counts = unique_types(yields.map { it.length })
   reason = (reason or "it yields #{counts[0]} at one place and #{counts[1]} at another") if counts.length > 1
   mutable types = []
@@ -1319,7 +1342,7 @@ end
 # What every `return` a walk passed answers, the ones inside blocks among
 # them.
 def returns_gathered(walk)
-  walk.calls.select { it[0] == RETURN }.map { type_at(type_at(it, 1), 0) }
+  walk.calls.select { it.name == RETURN }.map { type_at(it.arguments, 0) }
 end
 
 # What a round of pinning knows, as one line for each thing: every
@@ -1439,7 +1462,7 @@ end
 # The calls a body makes, read with each local at the one type it holds.
 def settled_calls(body, parameters, answers, names)
   starting = settled_start(body, parameters, answers, names)
-  pin_statements(body, PinWalk.new(bindings: starting, calls: []), answers, names).calls.select { names.include?(it[0]) }
+  pin_statements(body, PinWalk.new(bindings: starting, calls: []), answers, names).calls.select { names.include?(it.name) }
 end
 
 # Each struct's fields as bindings (#532): a field is bound to the type
@@ -1461,7 +1484,7 @@ def settled_fields(calls)
   end
   # And each struct the program makes, by a name of its own (#572): an
   # `in` test for one it never makes is never true.
-  calls_of(calls_by_name(calls), MAKING).map { made_key(type_at(type_at(it, 1), 0)) }.uniq.each do |key|
+  calls_of(calls_by_name(calls), MAKING).map { made_key((it.made or panic("pinning: a making gathered without its struct")).name) }.uniq.each do |key|
     bindings << NamedType.new(name: key, type: BooleanType.new)
   end
   bindings
