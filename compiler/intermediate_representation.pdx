@@ -516,7 +516,7 @@ def handed_values(values, parameters)
   mutable index = 0
   values.each do |value|
     taking = type_at(parameters, index)
-    kept << value unless taking.some? && type_at(taking, 1) == NilType.new
+    kept << value unless taking.some? && taking.type == NilType.new
     index += 1
   end
   kept
@@ -618,10 +618,10 @@ def lower_block(block, handed, bindings, context)
     refuse_native("a block handed #{with_article(type)}", block) unless native_type?(type)
     name = type_at(block.parameters, index) or "unnamed #{index}"
     refuse_native("a block parameter that is not a name", block) unless name in String
-    parameters << [name, type]
+    parameters << NamedType.new(name: name, type: type)
     index += 1
   end
-  captures = layer_of(bindings_hash(bindings).reject { |name, type| parameters.any? { it[0] == name } })
+  captures = layer_of(bindings_hash(bindings).reject { |name, type| parameters.any? { it.name == name } })
   start = with_bindings(captures, pairs_as_bindings(parameters.reverse))
   # A `yield` inside the block is its writer's, so what the writer was
   # handed stays what a `yield` reaches.
@@ -754,7 +754,7 @@ def lower_call(node, name, arguments, bindings, context, root)
   # The function takes what is handed by place and then what is handed
   # by name, in the order the def writes those parameters.
   by_name = found.parameters.slice(placed.length, found.parameters.length - placed.length).map do |parameter|
-    handed_by_name = named.assoc(parameter[0]) or refuse_native("a call to #{name} without #{parameter[0]}", node)
+    handed_by_name = named.assoc(parameter.name) or refuse_native("a call to #{name} without #{parameter.name}", node)
     type_at(handed_by_name, 1)
   end
   # A parameter that is nil is handed nothing (#572).
@@ -797,14 +797,14 @@ def lower_function(definition, found, context)
   found.parameters.each do |parameter|
     # A parameter every call of this combination hands nil is nil
     # wherever it is read, and is handed nothing (#572).
-    refuse_native("a parameter that is #{with_article(type_at(parameter, 1))}", definition) unless native_type?(type_at(parameter, 1)) || type_at(parameter, 1) == NilType.new
+    refuse_native("a parameter that is #{with_article(parameter.type)}", definition) unless native_type?(parameter.type) || parameter.type == NilType.new
   end
   refuse_native("a def answering #{with_article(found.answer)}", definition) unless found.answer == NOTHING || native_type?(found.answer)
   names = context.arities.map { it[0] }
   settled = settled_start(definition.body, found.parameters, yielding_answers(context.answers, found.block), names)
   inside = context.with(procedure: found.answer == NOTHING, yielding: found.block, answer: found.answer, home: found.answer, pinned: settled)
   lowered = lower_body(definition.body, definition, "a def", pairs_as_bindings(found.parameters), found.answer, inside)
-  locals = placed_locals(bindings_hash(lowered.bindings).reject { |name, type| found.parameters.any? { it[0] == name } })
+  locals = placed_locals(bindings_hash(lowered.bindings).reject { |name, type| found.parameters.any? { it.name == name } })
   IntermediateFunction.new(name: definition.name, key: found.key, parameters: placed_locals(found.parameters), answer: found.answer, locals: locals, body: lowered.nodes, block: found.block, returned: returned_into?(definition.body))
 end
 
@@ -1579,16 +1579,16 @@ end
 # nil, which is nil wherever it is read (#572), and a proof bound beside
 # a name, which is no local.
 def placed_locals(bindings)
+  # A def's parameters, a list, are in the order written.
+  return bindings.reject { it.type == NilType.new || proved_key?(it.name) } if bindings in Array
   # Bindings held as a Hash are in the order their names were first bound
-  # (#607); a def's parameters, a list, are in the order written.
-  listed = if bindings in Array
-    bindings
-  elsif bindings in Hash
-    bindings.to_a
-  else
-    bindings_hash(bindings).to_a
+  # (#607).
+  held = (bindings in Hash) ? bindings : bindings_hash(bindings)
+  mutable placed = []
+  held.each do |name, type|
+    placed << NamedType.new(name: name, type: type) unless type == NilType.new || proved_key?(name)
   end
-  listed.reject { type_at(it, 1) == NilType.new || proved_key?(it[0]) }
+  placed
 end
 
 # A type with a maybe opened: what an operation that needs the value
@@ -1615,7 +1615,7 @@ end
 # A block in the dump: its parameters between bars, then its statements,
 # on one line.
 def render_handed_block(block)
-  parameters = block.parameters.map { "#{it[0]}: #{render_type(type_at(it, 1))}" }.join(", ")
+  parameters = block.parameters.map { "#{it.name}: #{render_type(it.type)}" }.join(", ")
   "(block |#{parameters}| #{render_statements(block.body, "").map { it.strip }.join("; ")})"
 end
 
@@ -1623,11 +1623,11 @@ end
 def render_intermediate(program)
   mutable lines = []
   program.functions.each do |function|
-    parameters = function.parameters.map { "#{it[0]}: #{render_type(type_at(it, 1))}" }.join(", ")
+    parameters = function.parameters.map { "#{it.name}: #{render_type(it.type)}" }.join(", ")
     taking = function.block.nil? ? "" : " #{render_pinned_block(function.block)}"
     lines << "function #{function.name}(#{parameters})#{taking} -> #{render_pinned_type(function.answer)}"
     function.locals.each do |local|
-      lines << "  local #{local[0]}: #{render_type(type_at(local, 1))}"
+      lines << "  local #{local.name}: #{render_type(local.type)}"
     end
     lines += render_statements(function.body, "  ")
   end

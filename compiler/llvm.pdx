@@ -352,7 +352,7 @@ end
 def llvm_block(emitter, block)
   number = emitter.counter
   name = "@\"portland.block.#{emitter.prefix}.#{number}\""
-  named = block.parameters.map { "#{llvm_type(type_at(it, 1))} #{llvm_local(it[0])}" }
+  named = block.parameters.map { "#{llvm_type(it.type)} #{llvm_local(it.name)}" }
   header = "define internal #{llvm_answer_type(block.answer, block.leaves)} #{name}(#{(["ptr #{LLVM_FRAME}"] + named).join(", ")}) {"
   written = llvm_routine(LLVMRoutine.new(header: header, prefix: "#{emitter.prefix}.b#{number}", entry: false, parameters: block.parameters, locals: block.locals, body: block.body, answer: block.answer, captures: block.captures, onward: block.onward, returns: block.returns, breaks: block.breaks, paired: block.leaves, returned: false))
   mutable current = emitter.with(counter: number + 1, globals: emitter.globals + written.globals, routines: emitter.routines + [""] + written.lines + ["}"] + written.routines)
@@ -492,7 +492,7 @@ end
 # with a space in it, nor bare `return` or `break`, which are keywords.
 # `block` is no keyword, and a local may be named it.
 def llvm_frame_carried(captures, onward, returns, breaks)
-  captures.map { it[0] } + (onward ? ["block handed", "block frame"] : []) + (returns ? ["return"] : []) + (breaks ? ["break"] : [])
+  captures.map { it.name } + (onward ? ["block handed", "block frame"] : []) + (returns ? ["return"] : []) + (breaks ? ["break"] : [])
 end
 
 # where the block yields.
@@ -506,7 +506,7 @@ def llvm_function(function, prefix)
   # The entry function is the one with no combination: a program's own def
   # may be named `main` too.
   entry = function.key.nil?
-  named = function.parameters.map { "#{llvm_type(type_at(it, 1))} #{llvm_local(it[0])}" }
+  named = function.parameters.map { "#{llvm_type(it.type)} #{llvm_local(it.name)}" }
   # A def that yields is handed its block: the function, and the frame
   # to call it with. Handed one that can leave, it answers a pair.
   parameters = function.block.nil? ? named : named + ["ptr #{LLVM_BLOCK}", "ptr #{LLVM_BLOCK_FRAME}"]
@@ -661,8 +661,8 @@ end
 def llvm_release_held(emitter)
   mutable current = emitter
   emitter.held.each do |slot|
-    loaded = llvm_named(current, "load #{llvm_type(type_at(slot, 1))}, ptr #{llvm_slot(slot[0])}")
-    current = llvm_drop(loaded.emitter, type_at(slot, 1), loaded.operand)
+    loaded = llvm_named(current, "load #{llvm_type(slot.type)}, ptr #{llvm_slot(slot.name)}")
+    current = llvm_drop(loaded.emitter, slot.type, loaded.operand)
   end
   current
 end
@@ -683,7 +683,7 @@ end
 # frame first, each as the address of a slot that lives in its writer,
 # and after them, where the block yields, what its writer was handed.
 def llvm_routine(routine)
-  held = (routine.parameters + routine.locals).select { llvm_counted?(type_at(it, 1)) }
+  held = (routine.parameters + routine.locals).select { llvm_counted?(it.type) }
   mutable emitter = LLVMEmitter.new(lines: [routine.header, "entry:"], counter: 0, block: "entry", globals: [], prefix: routine.prefix, held: held, loops: [], frames: [], routines: [], answer: routine.answer, paired: routine.paired, returned: routine.returned)
   carried = llvm_frame_carried(routine.captures, routine.onward, routine.returns, routine.breaks)
   mutable position = 0
@@ -705,17 +705,17 @@ def llvm_routine(routine)
     emitter = llvm_line(emitter, "#{LLVM_RETURN} = alloca #{routine.answer == NOTHING ? "i8" : llvm_type(routine.answer)}")
   end
   (routine.parameters + routine.locals).each do |slot|
-    emitter = llvm_line(emitter, "#{llvm_slot(slot[0])} = alloca #{llvm_type(type_at(slot, 1))}")
+    emitter = llvm_line(emitter, "#{llvm_slot(slot.name)} = alloca #{llvm_type(slot.type)}")
   end
   # A local that holds a counted value starts empty, so releasing it before
   # it is bound does nothing.
   routine.locals.each do |local|
-    starting = type_at(local, 1)
-    emitter = llvm_line(emitter, "store #{llvm_type(starting)} #{llvm_zero(starting)}, ptr #{llvm_slot(local[0])}") if llvm_counted?(starting)
+    starting = local.type
+    emitter = llvm_line(emitter, "store #{llvm_type(starting)} #{llvm_zero(starting)}, ptr #{llvm_slot(local.name)}") if llvm_counted?(starting)
   end
   routine.parameters.each do |parameter|
-    type = llvm_type(type_at(parameter, 1))
-    emitter = llvm_line(emitter, "store #{type} #{llvm_local(parameter[0])}, ptr #{llvm_slot(parameter[0])}")
+    type = llvm_type(parameter.type)
+    emitter = llvm_line(emitter, "store #{type} #{llvm_local(parameter.name)}, ptr #{llvm_slot(parameter.name)}")
   end
   # The entry function's first act is to hand the runtime the command
   # line, for `System.arguments` to answer (#534).

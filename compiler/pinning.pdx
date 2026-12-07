@@ -518,11 +518,11 @@ end
 # body holds one type, so `found = noted(found, word)` makes `found` the
 # array `noted` answers wherever it is read.
 def filled_parameters(body, parameters, answers, names)
-  return parameters unless parameters.any? { empty_literal?(type_at(it, 1)) }
+  return parameters unless parameters.any? { empty_literal?(it.type) }
   before = pairs_as_bindings(parameters)
   walk = pin_statements(body, PinWalk.new(bindings: before, calls: []), answers, names)
   left = filled_arrays(before, walk.bindings)
-  parameters.map { [it[0], (binding_type(left, it[0]) or type_at(it, 1))] }
+  parameters.map { it.with(type: (binding_type(left, it.name) or it.type)) }
 end
 
 # Whether an empty literal's type is filled by this one: the empty array
@@ -569,8 +569,8 @@ def handed_arrays(pinned)
       label = named ? argument.label : place.to_s
       written = named ? argument.type : argument
       # An empty one is the array the body left its parameter as (#591).
-      parameter = named ? combination.parameters.assoc(label) : combination.parameters[place]
-      type = (empty_literal?(written) && parameter.some?) ? type_at(parameter, 1) : written
+      parameter = named ? combination.parameters.find { it.name == label } : combination.parameters[place]
+      type = (empty_literal?(written) && parameter.some?) ? parameter.type : written
       place += 1 unless named
       next unless ((type in ArrayType) || (type in HashType)) && concrete?(type)
       key = handed_array_key(combination.name, label)
@@ -780,14 +780,24 @@ def own_bindings(bindings)
   layer_of(bindings_hash(bindings).reject { |name, type| proved_key?(name) })
 end
 
-# Bindings in layers, from a list of pairs, the newest first, as pinning
-# and lowering still make a def's parameters and a round's answers (#607),
-# from one Hash, or as they are. Only the hosted compiler pins and lowers,
-# so only they take a list; inference and the checker take layers alone.
+# Bindings in layers, from a list of names and types, the newest first,
+# as pinning and lowering make a def's parameters and a round's answers
+# (#607), from one Hash, or as they are. Only the hosted compiler pins
+# and lowers, so only they take a list; inference and the checker take
+# layers alone. Each is a NamedType (#717); a pair is read as one until
+# every list is made of them.
 def pairs_as_bindings(types)
   return types if types in Bindings
   return layer_of(types) if types in Hash
-  layer_of(types.reverse.to_h)
+  mutable named = {}
+  types.reverse.each do |entry|
+    if entry in NamedType
+      named[entry.name] = entry.type
+    else
+      named[entry[0]] = type_at(entry, 1)
+    end
+  end
+  layer_of(named)
 end
 
 # A method's shape, for a call to be held to (ADR 0093, #536): the
@@ -842,7 +852,7 @@ def pin_combination(definition, arguments, handed, leaves, answers, names, stric
   called.parameters.each do |parameter|
     handed_by_name = named.find { it.label == parameter.name }
     type = index < placed.length ? type_at(placed, index) : (handed_by_name.nil? ? nil : handed_by_name.type)
-    parameters << [parameter.name, (type or UnknownType.new)]
+    parameters << NamedType.new(name: parameter.name, type: (type or UnknownType.new))
     index += 1
   end
   parameters = filled_parameters(called.body, parameters, answers, names)
@@ -1233,7 +1243,7 @@ end
 def render_pinned(program)
   mutable lines = []
   program.defs.each do |pinned|
-    rendered = pinned.parameters.map { "#{it[0]}: #{render_type(type_at(it, 1))}" }.join(", ")
+    rendered = pinned.parameters.map { "#{it.name}: #{render_type(it.type)}" }.join(", ")
     plain = pinned.parameters.empty? ? "def #{pinned.name}" : "def #{pinned.name}(#{rendered})"
     signature = pinned.block.nil? || !pinned.pinned? ? plain : "#{plain} #{render_pinned_block(pinned.block)}"
     if pinned.pinned?
