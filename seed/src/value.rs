@@ -578,7 +578,9 @@ impl fmt::Display for Value {
             Value::Array(_) | Value::Hash(_) => write!(formatter, "{}", self.inspect()),
             Value::Boolean(value) => write!(formatter, "{value}"),
             Value::EnumCase { .. } => write!(formatter, "{}", self.inspect()),
-            Value::Float(value) => write!(formatter, "{}", portland_source_form::float_source(*value)),
+            Value::Float(value) => {
+                write!(formatter, "{}", portland_source_form::float_source(*value))
+            }
             Value::Integer(value) => write!(formatter, "{value}"),
             Value::Range {
                 end,

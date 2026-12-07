@@ -2225,7 +2225,10 @@ fn a_native_build_that_refuses_leaves_nothing_behind() {
     );
     std::fs::write(&sample, "puts 1 + 1.5\n").unwrap();
     let refused = native_build(&sample, &[]);
-    assert!(!refused.status.success(), "an Integer and a Float should refuse");
+    assert!(
+        !refused.status.success(),
+        "an Integer and a Float should refuse"
+    );
     let stderr = String::from_utf8(refused.stderr).unwrap();
     assert!(
         stderr.contains("'+' between an Integer and a Float on line 1 is unbuilt (#443)"),
