@@ -124,6 +124,8 @@ LLVM_PRELUDE = [
   "declare void @portland_puts_string(ptr)",
   "declare ptr @portland_string_concat(ptr, ptr)",
   "declare ptr @portland_string_from_integer(i64)",
+  "declare ptr @portland_string_from_float(double)",
+  "declare double @portland_float_from_text(ptr)",
   "declare ptr @portland_string_from_boolean(i1 zeroext)",
   "declare ptr @portland_string_inspect(ptr)",
   "declare ptr @portland_array_to_string(ptr)",
@@ -485,6 +487,28 @@ def llvm_field_kind(type)
   llvm_array_kind(type)
 end
 
+# A comparison of two Floats (#714): ordered, so a NaN on either side
+# makes it false, save `!=`, which is unordered and so true.
+def llvm_float_comparison(operator)
+  case operator
+  when "<" then "olt"
+  when "<=" then "ole"
+  when ">" then "ogt"
+  when ">=" then "oge"
+  when "==" then "oeq"
+  else "une"
+  end
+end
+
+# The instruction for `+`, `-`, or `*` between Floats (#714).
+def llvm_float_operation(operator)
+  case operator
+  when "+" then "fadd"
+  when "-" then "fsub"
+  else "fmul"
+  end
+end
+
 # What a block's frame carries, in order: each captured local by its
 # name, then, as each applies, the block its writer was handed and that
 # block's frame, the place its def keeps a returned answer, and the token
@@ -802,6 +826,7 @@ def llvm_slot(name) = "%\"#{name}.slot\""
 def llvm_source(emitter, type, operand)
   case type
   in IntegerType then llvm_named(emitter, "call ptr @portland_string_from_integer(i64 #{operand})")
+  in FloatType then llvm_named(emitter, "call ptr @portland_string_from_float(double #{operand})")
   in BooleanType then llvm_named(emitter, "call ptr @portland_string_from_boolean(i1 zeroext #{operand})")
   in StringType then llvm_named(emitter, "call ptr @portland_string_inspect(ptr #{operand})")
   in MaybeType
@@ -934,6 +959,7 @@ end
 def llvm_type(type)
   case type
   in IntegerType then "i64"
+  in FloatType then "double"
   in BooleanType then "i1"
   in StringType then "ptr"
   in ArrayType then "ptr"
@@ -948,6 +974,11 @@ end
 def llvm_value(emitter, value)
   case value
   in IntermediateConstant(type: StringType, value: text) then llvm_literal(emitter, text)
+  # A Float literal is read from its digits when the line runs (#714):
+  # LLVM takes only a decimal constant that is exact in binary.
+  in IntermediateConstant(type: FloatType, value: digits)
+    text = llvm_literal(emitter, digits)
+    llvm_named(text.emitter, "call double @portland_float_from_text(ptr #{text.operand})")
   # nil, held as a maybe, is the maybe that is not there; a bare `nil`
   # no one holds is nothing at all.
   in IntermediateConstant(type: MaybeType) then LLVMValue.new(emitter: emitter, operand: "zeroinitializer")
@@ -969,6 +1000,7 @@ def llvm_value(emitter, value)
   in IntermediateText(value: shown)
     written = llvm_value(emitter, shown)
     return llvm_named(written.emitter, "call ptr @portland_string_from_integer(i64 #{written.operand})") if shown.type == IntegerType.new
+    return llvm_named(written.emitter, "call ptr @portland_string_from_float(double #{written.operand})") if shown.type == FloatType.new
     return llvm_named(written.emitter, "call ptr @portland_string_from_boolean(i1 zeroext #{written.operand})") if shown.type == BooleanType.new
     writer = (shown.type in StructType) ? "portland_struct_to_string" : "portland_array_to_string"
     made = llvm_named(written.emitter, "call ptr @#{writer}(ptr #{written.operand})")
@@ -985,6 +1017,8 @@ def llvm_value(emitter, value)
     first = llvm_value(emitter, left)
     second = llvm_value(first.emitter, right)
     sides = llvm_operands(second.emitter, operator, left.type, first.operand, right.type, second.operand)
+    # Floats never overflow: past the largest, a Float is Infinity (#714).
+    return llvm_named(sides.emitter, "#{llvm_float_operation(operator)} double #{sides.left}, #{sides.right}") if llvm_plain(left.type) == FloatType.new
     llvm_checked(sides.emitter, operator, sides.left, sides.right)
   in IntermediateComparison(operator:, left:, right:)
     first = llvm_value(emitter, left)
@@ -1011,15 +1045,21 @@ def llvm_value(emitter, value)
       return LLVMValue.new(emitter: released, operand: equal.operand) if operator == "=="
       return llvm_named(released, "xor i1 #{equal.operand}, true")
     end
+    # Floats compare ordered, so NaN is equal to nothing and ordered
+    # against nothing, and unequal to everything (#714).
+    return llvm_named(sides.emitter, "fcmp #{llvm_float_comparison(operator)} double #{sides.left}, #{sides.right}") if plain == FloatType.new
     llvm_named(sides.emitter, "icmp #{llvm_comparison(operator)} #{llvm_type(plain)} #{sides.left}, #{sides.right}")
   in IntermediateDivision(operator:, left:, right:)
     first = llvm_value(emitter, left)
     second = llvm_value(first.emitter, right)
     sides = llvm_operands(second.emitter, operator, left.type, first.operand, right.type, second.operand)
+    # A Float divided by zero is Infinity or NaN, as the seed's is (#714).
+    return llvm_named(sides.emitter, "fdiv double #{sides.left}, #{sides.right}") if llvm_plain(left.type) == FloatType.new
     function = operator == "/" ? "portland_integer_divide" : "portland_integer_modulo"
     llvm_named(sides.emitter, "call i64 @#{function}(i64 #{sides.left}, i64 #{sides.right})")
   in IntermediateNegation(value: negated)
     written = llvm_value(emitter, negated)
+    return llvm_named(written.emitter, "fneg double #{written.operand}") if negated.type == FloatType.new
     llvm_named(written.emitter, "call i64 @portland_integer_negate(i64 #{written.operand})")
   in IntermediateNot(value: inverted)
     written = llvm_value(emitter, inverted)
@@ -1410,6 +1450,7 @@ end
 def llvm_zero(type)
   case type
   in IntegerType then "0"
+  in FloatType then "0.0"
   in BooleanType then "false"
   in MaybeType then "zeroinitializer"
   else "null"

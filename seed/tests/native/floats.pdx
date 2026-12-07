@@ -1,0 +1,24 @@
+# Floats natively (#714): literals, arithmetic, comparisons, negation, and
+# writing one out, as the seed does each.
+
+def doubled(value) = value * 2.0
+
+half = 0.5
+third = 1.0 / 3.0
+puts half
+puts third
+puts half + 0.25
+puts 2.5 - 4.0
+puts 1.5 * 4.0
+puts 1.0e20 * 10.0
+puts 0.1 + 0.2
+puts 1.0 / 0.0
+puts(-half)
+puts half < third
+puts half >= third
+puts half == 0.5
+puts half != 0.5
+puts "a half is #{half}"
+puts third.to_s
+p third
+puts doubled(1.25)

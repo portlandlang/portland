@@ -562,8 +562,8 @@ def joined_type(first, second)
   # Nil beside a maybe is that maybe.
   return second if first == NilType.new && (second in MaybeType)
   return first if second == NilType.new && (first in MaybeType)
-  return MaybeType.new(inner: second) if first == NilType.new && native_value?(second)
-  return MaybeType.new(inner: first) if second == NilType.new && native_value?(first)
+  return MaybeType.new(inner: second) if first == NilType.new && native_held?(second)
+  return MaybeType.new(inner: first) if second == NilType.new && native_held?(first)
   return first if first == MaybeType.new(inner: second)
   return second if second == MaybeType.new(inner: first)
   # One struct and another are one of several (#572).
@@ -911,7 +911,9 @@ def lower_record(node, made, bindings, context)
     argument = labelled.find { it.label == field[0] } or refuse_native("#{made.name}.new without #{field[0]}", node)
     written = lower_value(argument.value, bindings, context)
     type = type_at(field, 1)
-    refuse_native("a field, #{made.name}.#{field[0]}, that is #{with_article(written.type)}", node) unless native_type?(written.type) || written.type == NilType.new || empty_literal?(written.type)
+    # A Float is not yet held in a field (#714).
+    held = (native_type?(written.type) && written.type != FloatType.new) || written.type == NilType.new || empty_literal?(written.type)
+    refuse_native("a field, #{made.name}.#{field[0]}, that is #{with_article(written.type)}", node) unless held
     # A value handed to a field that is a maybe of it is one that is
     # there, and nil is one that is not (#553).
     fitted(written, type) or refuse_native("#{made.name}.#{field[0]} handed #{with_article(written.type)} where it is #{with_article(type)}", node)
@@ -1144,6 +1146,8 @@ def lower_value(node, bindings, context)
   end
   case node
   in IntegerNode(value:) then IntermediateConstant.new(type: IntegerType.new, value: value)
+  # A Float literal keeps its digits, which the output reads (#714).
+  in FloatNode(value:) then IntermediateConstant.new(type: FloatType.new, value: value)
   in BooleanNode(value:) then IntermediateConstant.new(type: BooleanType.new, value: value)
   in StringNode(value:) then IntermediateConstant.new(type: StringType.new, value: value)
   # The one encoding a String has (ADR 0069), by its name (#568).
@@ -1255,11 +1259,15 @@ def lower_value(node, bindings, context)
         return library_call("+", opened_for(joined_first, "+").with(type: widest), [opened_for(joined_second, "+").with(type: widest)], node)
       end
     end
+    # Two Floats work out a Float (#714); a Float's `%` is unbuilt.
+    floats = before == FloatType.new && after == FloatType.new
     if %w[/ %].include?(operator)
+      return IntermediateDivision.new(type: FloatType.new, operator: operator, left: first, right: second) if floats && operator == "/"
       refuse_native("'#{operator}' between #{with_article(first.type)} and #{with_article(second.type)}", node) unless before == IntegerType.new && after == IntegerType.new
       return IntermediateDivision.new(type: IntegerType.new, operator: operator, left: first, right: second)
     end
     if %w[+ - *].include?(operator)
+      return IntermediateArithmetic.new(type: FloatType.new, operator: operator, left: first, right: second) if floats
       refuse_native("'#{operator}' between #{with_article(first.type)} and #{with_article(second.type)}", node) unless before == IntegerType.new && after == IntegerType.new
       return IntermediateArithmetic.new(type: IntegerType.new, operator: operator, left: first, right: second)
     end
@@ -1356,8 +1364,8 @@ def lower_value(node, bindings, context)
     IntermediateLogical.new(type: BooleanType.new, operator: operator, left: first, right: second)
   in UnaryNode(operator: "-", operand:)
     negated = lower_value(operand, bindings, inner)
-    refuse_native("'-' before #{with_article(negated.type)}", node) unless negated.type == IntegerType.new
-    IntermediateNegation.new(type: IntegerType.new, value: negated)
+    refuse_native("'-' before #{with_article(negated.type)}", node) unless negated.type == IntegerType.new || negated.type == FloatType.new
+    IntermediateNegation.new(type: negated.type, value: negated)
   in UnaryNode(operator: "!", operand:)
     IntermediateNot.new(type: BooleanType.new, value: lower_condition(operand, bindings, inner))
   # `to_s`, which is what interpolation asks of each piece.
@@ -1501,7 +1509,20 @@ end
 # A Hash the native build holds (#607): String keys, and values an array
 # could hold, other than a Boolean, which a lookup has no way to answer
 # as nothing, and other than another Hash.
-def native_hash?(type) = type.key == StringType.new && type.value != BooleanType.new && !(type.value in HashType) && native_value?(type.value)
+def native_hash?(type) = type.key == StringType.new && type.value != BooleanType.new && !(type.value in HashType) && native_held?(type.value)
+
+# A type the native build holds anywhere a value goes: in a local, a
+# parameter, an element, a field, a Hash, or a maybe.
+def native_held?(type)
+  return true if type == IntegerType.new || type == BooleanType.new || type == StringType.new
+  # An array nothing goes into is an empty array (#637).
+  return true if type == unfilled_array
+  return true if type in StructType
+  return native_hash?(type) if type in HashType
+  # An array of Hashes is unbuilt (#607): the runtime has no kind of
+  # element for one.
+  (type in ArrayType) && !(type.element in HashType) && native_held?(type.element)
+end
 
 def native_method_answer(type, name)
   case type
@@ -1523,7 +1544,6 @@ end
 # What to call a node the slice does not hold, in the refusal.
 def native_name_of(node)
   case node
-  in FloatNode then "a float"
   in ArrayNode then "an array"
   in HashNode then "a hash"
   in NilNode then "nil"
@@ -1543,20 +1563,14 @@ end
 # array of any of those or of such arrays (#497, #499), and a maybe of
 # any of them (#503). An array holds no maybe.
 def native_type?(type)
-  return native_value?(type.inner) if type in MaybeType
+  return native_held?(type.inner) if type in MaybeType
   native_value?(type)
 end
 
-def native_value?(type)
-  return true if type == IntegerType.new || type == BooleanType.new || type == StringType.new
-  # An array nothing goes into is an empty array (#637).
-  return true if type == unfilled_array
-  return true if type in StructType
-  return native_hash?(type) if type in HashType
-  # An array of Hashes is unbuilt (#607): the runtime has no kind of
-  # element for one.
-  (type in ArrayType) && !(type.element in HashType) && native_value?(type.element)
-end
+# A type a local, a parameter, or an answer holds natively: any held
+# anywhere, and a Float (#714), which is not yet held in an array, a
+# field, a Hash, or a maybe, since the runtime has no kind of slot for one.
+def native_value?(type) = type == FloatType.new || native_held?(type)
 
 # Whether a call made for what it does names a combination that hands
 # back nil from every way out (#635), as pinning settled it.
@@ -1766,7 +1780,7 @@ def written_out(value, node)
   if value.type == NilType.new
     return IntermediateStop.new(type: StringType.new, message: IntermediateConstant.new(type: StringType.new, value: "nil has no method 'to_s' — handle the nil case first"))
   end
-  writable = value.type == IntegerType.new || value.type == BooleanType.new || (value.type in ArrayType) || (value.type in StructType)
+  writable = value.type == IntegerType.new || value.type == FloatType.new || value.type == BooleanType.new || (value.type in ArrayType) || (value.type in StructType)
   refuse_native("writing out #{with_article(value.type)}", node) unless writable
   IntermediateText.new(type: StringType.new, value: value)
 end
