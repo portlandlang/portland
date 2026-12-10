@@ -1423,11 +1423,18 @@ def settle_pins(definitions, statements, names, fixed, starting, strict, progres
       checking = false
       seen = []
     end
+    # A circle met while reusing may be the shortcut's own, a body kept
+    # with calls a full walk would not make: the shortcut is dropped,
+    # and only a circle with every body walked is one.
+    if seen.include?(found) && reusing
+      reusing = false
+      seen = []
+    end
     if seen.include?(found)
-      turning = (found.reject { known.include?(it) } + known.reject { found.include?(it) })
-      shown = turning.slice(0, 6).join("; ")
-      more = turning.length > 6 ? "; and #{turning.length - 6} more" : ""
-      panic("the native build's types go round in a circle and do not settle (#545) — pinned one way in one round and another in the next: #{shown}#{more}")
+      gained = found.reject { known.include?(it) }.map { "+ #{it}" }
+      lost = known.reject { found.include?(it) }.map { "- #{it}" }
+      pass = strict ? "second pass" : "first pass"
+      panic("the native build's types go round in a circle and do not settle (#545), #{pass}, round #{round + 1}:\n#{(gained + lost).join("\n")}")
     end
     busiest = definitions.find { |definition| settled.count { it.name == definition.name } > COMBINATION_LIMIT }
     if busiest.some?
