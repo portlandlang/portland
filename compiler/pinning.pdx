@@ -495,8 +495,9 @@ end
 # For each field of a struct made with types that do not join, a sentence
 # saying so (#532). The native build gives a field one type, as it gives
 # an array's elements one; a value in one place and nil or a maybe of it
-# in another join as a maybe (#553).
-def field_conflicts(calls)
+# in another join as a maybe (#553). Each of the two is said with where
+# it is made (#718).
+def field_conflicts(calls, read)
   mutable sentences = []
   made_fields(calls).each do |made|
     types = unique_types(made.types.select { concrete?(it) })
@@ -507,7 +508,9 @@ def field_conflicts(calls)
     if clash.nil?
       sentences << "#{made.name} is #{types.map { with_article(it) }.join(", ")} where it is made, which make no one type"
     else
-      sentences << "#{made.name} is #{with_article(clash[0])} where one is made and #{with_article(type_at(clash, 1))} where another is"
+      one = clash[0]
+      another = type_at(clash, 1)
+      sentences << "#{made.name} is #{with_article(one)} where one is made#{made_in(read, made.name, one)} and #{with_article(another)} where another is#{made_in(read, made.name, another)}"
     end
   end
   sentences
@@ -558,12 +561,6 @@ end
 # Whether an empty literal's type is filled by this one: the empty array
 # by any array, and the empty Hash by any Hash (#607).
 def fills_empty?(empty, type) = (empty == EMPTY_ARRAY && (type in ArrayType)) || (empty == EMPTY_HASH && (type in HashType))
-
-# The calls every body reached names: the top level's, and those of each
-# combination pinned so far, read with its own parameters.
-def gathered_calls(definitions, statements, names, answers, pinned)
-  gathered_round(statements, names, answers, pinned, nil, [], []).walk
-end
 
 # One round's gathering, keeping each body's calls beside the combination
 # they were read from. A body is walked again only where it must be
@@ -699,9 +696,34 @@ def made_fields(calls)
   fields
 end
 
+# Where a field is made holding a type (#718): the combination whose body
+# makes it, and the combinations that call that one, back toward the top
+# level, so two types that do not join are each found where they are
+# made and not only where they meet.
+def made_in(read, field, type)
+  maker = read.find { |body| body.calls.any? { making_holds?(it, field, type) } }
+  return " (at the top level)" if maker.nil?
+  mutable chain = [maker.found.key]
+  mutable current = maker.found.key
+  while chain.length < 8
+    calling = read.find { |body| body.keys.include?(current) && !chain.include?(body.found.key) }
+    break if calling.nil?
+    current = calling.found.key
+    chain << current
+  end
+  " (in #{chain.join(", called by ")})"
+end
+
 # A struct made by `new` or `with`, gathered as a call (#717): what it
 # hands each field it names.
 def making(name, fields) = PinnedCall.new(name: MAKING, arguments: [], handed: nil, leaves: false, made: Making.new(name: name, fields: fields))
+
+# Whether a call makes a struct that hands this field this type (#718).
+def making_holds?(call, field, type)
+  return false unless call.name == MAKING
+  made = call.made or panic("pinning: a making gathered without its struct")
+  made.fields.any? { field_key(made.name, it.name) == field && it.type == type }
+end
 
 # Every name written anywhere in a body (#537): a name read, a call, a
 # method, and a keyword's label.
@@ -1057,8 +1079,12 @@ def pin_program(written, core: nil, progress: nil)
   settled = settle_pins(definitions, statements, names, fixed, reached, true, progress)
   pinned = settled.pinned
   answers = pairs_as_bindings(fixed + settled.fields + pinned_answers(pinned))
-  walk = gathered_calls(definitions, statements, names, answers, pinned)
-  top = own_bindings(pin_statements(statements, PinWalk.new(bindings: no_bindings, calls: []), answers, names).bindings)
+  # The calls every body reached names: the top level's, and those of
+  # each combination pinned, read with its own parameters, each body's
+  # kept beside its combination to say where a field is made (#718).
+  gathered = gathered_round(statements, names, answers, pinned, nil, [], [])
+  walk = gathered.walk
+  top =own_bindings(pin_statements(statements, PinWalk.new(bindings: no_bindings, calls: []), answers, names).bindings)
   # A def with no combination is one nothing calls, or one called only
   # with a value whose type is not known. Of those, the program's own are
   # listed; the core's are most of the core.
@@ -1072,7 +1098,7 @@ def pin_program(written, core: nil, progress: nil)
       listed += combinations
     end
   end
-  PinnedProgram.new(defs: listed, bindings: top, definitions: definitions, shapes: fixed + settled.fields, structs: structs, conflicts: field_conflicts(walk.calls))
+  PinnedProgram.new(defs: listed, bindings: top, definitions: definitions, shapes: fixed + settled.fields, structs: structs, conflicts: field_conflicts(walk.calls, gathered.read))
 end
 
 # One statement: the calls inside it are recorded with the bindings above
