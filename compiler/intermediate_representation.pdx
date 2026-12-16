@@ -867,9 +867,6 @@ def lower_program(written, core: nil, progress: nil)
   pinned = pin_program(nodes, core: core, progress: progress)
   definitions = pinned.definitions
   statements = nodes.reject { it in DefNode }
-  # A field has one type (#532), as an array's elements have.
-  conflict = pinned.conflicts.first
-  panic("the native build gives each field of a struct one type — #{conflict} (#532)") if conflict.some?
   # Only what the program can reach is built (#572). Pinning keeps a
   # combination that only its first reading of a body names, so that the
   # types settle; nothing calls it, and it may have no type or not build.
@@ -879,6 +876,11 @@ def lower_program(written, core: nil, progress: nil)
   if untyped.some?
     panic("the native build needs one type for every value — def #{untyped.name} on line #{untyped.definition.line} has none: #{untyped.reason}")
   end
+  # A field has one type (#532), as an array's elements have. Said after
+  # a def with no type, which makes a field nothing where it hands one
+  # what the def answers, and is the cause where both are.
+  conflict = pinned.conflicts.first
+  panic("the native build gives each field of a struct one type — #{conflict} (#532)") if conflict.some?
   called = reached
   # Types are still read with every combination pinning settled: what a
   # local holds was worked out with them all.
