@@ -1725,9 +1725,23 @@ fn portland_intermediate_refuses_what_the_native_slice_does_not_hold() {
     let compiles =
         "the native build compiles integers, strings, comparisons, if, while, def, yield, and puts";
     let cases = [
+        // A Float is held in a local, a parameter, and an answer, and not
+        // yet in an array, a field, or beside an Integer (#714).
         (
-            "puts 1.5\n",
-            format!("{compiles} — a float on line 1 is unbuilt (#443)"),
+            "items = [1.5]\nputs items.length\n",
+            format!("{compiles} — an array of Float on line 1 is unbuilt (#443)"),
+        ),
+        (
+            "struct Box\n  value\nend\nputs Box.new(value: 1.5).value\n",
+            format!("{compiles} — a field, Box.value, that is a Float on line 4 is unbuilt (#443)"),
+        ),
+        (
+            "puts 1 + 1.5\n",
+            format!("{compiles} — '+' between an Integer and a Float on line 1 is unbuilt (#443)"),
+        ),
+        (
+            "puts 1.5 % 2.0\n",
+            format!("{compiles} — '%' between a Float and a Float on line 1 is unbuilt (#443)"),
         ),
         (
             "table = {1 => 2}\n",
@@ -1740,10 +1754,6 @@ fn portland_intermediate_refuses_what_the_native_slice_does_not_hold() {
         (
             "[1].each_slice(1) { puts 1 }\n",
             format!("{compiles} — a call with a dot, .each_slice on line 1 is unbuilt (#443)"),
-        ),
-        (
-            "puts 1.5.to_s\n",
-            format!("{compiles} — a float on line 1 is unbuilt (#443)"),
         ),
         (
             "def show(number)\n  puts number\nend\nvalue = show(1)\n",
@@ -1890,8 +1900,8 @@ fn portland_intermediate_refuses_what_the_native_slice_does_not_hold() {
         // calls need not agree; one with a type the build does not hold is
         // refused for that type, and a def with no end of combinations for that.
         (
-            "def twice(value) = value + value\ntwice(1)\ntwice(1.5)\n",
-            format!("{compiles} — a parameter that is a Float on line 1 is unbuilt (#443)"),
+            "def size_of(items) = items.length\nputs size_of([1])\nputs size_of([1.5])\n",
+            format!("{compiles} — a parameter that is a [Float] on line 1 is unbuilt (#443)"),
         ),
         (
             "def grow(items) = grow([items])\n\nputs grow([1]).length\n",
@@ -1968,8 +1978,8 @@ fn portland_build_writes_llvm_ir_for_a_program_inside_the_native_slice() {
 fn portland_build_writes_nothing_when_it_refuses() {
     let cases = [
         (
-            "puts 1.5\n",
-            "the native build compiles integers, strings, comparisons, if, while, def, yield, and puts — a float on line 1 is unbuilt (#443)",
+            "puts 1 + 1.5\n",
+            "the native build compiles integers, strings, comparisons, if, while, def, yield, and puts — '+' between an Integer and a Float on line 1 is unbuilt (#443)",
         ),
         ("count = 1\nputs missing\n", "'missing' is not defined"),
     ];
@@ -2213,25 +2223,28 @@ fn a_native_build_that_refuses_leaves_nothing_behind() {
         binary.exists() && text.exists(),
         "the build should leave both files"
     );
-    std::fs::write(&sample, "puts 1.5\n").unwrap();
+    std::fs::write(&sample, "puts 1 + 1.5\n").unwrap();
     let refused = native_build(&sample, &[]);
-    assert!(!refused.status.success(), "a float should refuse");
+    assert!(
+        !refused.status.success(),
+        "an Integer and a Float should refuse"
+    );
     let stderr = String::from_utf8(refused.stderr).unwrap();
     assert!(
-        stderr.contains("a float on line 1 is unbuilt (#443)"),
+        stderr.contains("'+' between an Integer and a Float on line 1 is unbuilt (#443)"),
         "expected the native refusal, got: {stderr}"
     );
     // A refusal that names a type says it under the build's own driver
     // too, where the checker's helpers are loaded beside pinning's (#532).
     std::fs::write(
         &sample,
-        "def twice(value) = value + value\nputs twice(1)\nputs twice(1.5)\n",
+        "def size_of(items) = items.length\nputs size_of([1])\nputs size_of([1.5])\n",
     )
     .unwrap();
     let typed = native_build(&sample, &[]);
     let stderr = String::from_utf8(typed.stderr).unwrap();
     assert!(
-        stderr.contains("a parameter that is a Float on line 1 is unbuilt (#443)"),
+        stderr.contains("a parameter that is a [Float] on line 1 is unbuilt (#443)"),
         "expected the refusal to name the type, got: {stderr}"
     );
     assert!(!text.exists(), "a refused build should leave no IR");

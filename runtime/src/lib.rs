@@ -131,6 +131,27 @@ pub extern "C" fn portland_string_from_integer(number: i64) -> *mut StringBlock 
     string_from(&[number.to_string().as_bytes()])
 }
 
+/// A Float as Ruby writes it (#714), for `to_s`, `inspect`, and
+/// interpolation alike: a new String, held once.
+#[unsafe(no_mangle)]
+pub extern "C" fn portland_string_from_float(number: f64) -> *mut StringBlock {
+    string_from(&[portland_source_form::float_source(number).as_bytes()])
+}
+
+/// The Float a literal's text spells (#714): the nearest double, which
+/// is what the seed's lexer reads. LLVM takes only a decimal constant
+/// that is exact in binary, and `0.1` is not, so a literal is read here.
+///
+/// # Safety
+/// `text` points at a live String holding a Float literal's digits.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn portland_float_from_text(text: *const StringBlock) -> f64 {
+    let digits = unsafe { std::str::from_utf8_unchecked(bytes_of(text)) };
+    digits
+        .parse()
+        .expect("a Float literal's digits parse as a Float")
+}
+
 /// Whether two Strings are equal, which for a String is canonical
 /// equivalence (ADR 0038): `é` as one code point equals `é` as `e` and a
 /// combining accent. Equal bytes are equal Strings, and are the short
