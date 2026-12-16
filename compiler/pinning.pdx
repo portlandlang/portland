@@ -29,9 +29,10 @@
 require_relative "core"
 require_relative "inference"
 
-# How many combinations of types one def may have. A def that calls
-# itself with a larger type each time has no end of them, and the build
-# stops here and says so.
+# How many combinations of types one def may have, named by no other
+# def's body. A def that calls itself with a larger type each time has
+# no end of them, and the build stops here and says so. One that other
+# bodies name may have more (`combination_limit`).
 COMBINATION_LIMIT = 48
 
 # A name bound to a type: new names are added, a rebinding to the same type
@@ -441,6 +442,18 @@ def checked_together(wanted, answers, names, before, mentions)
     asked = wanted.map { |one| touched.include?(one.definition.name) || !(mentions[one.definition.name] or []).intersection(touched).empty? }
   end
   standing
+end
+
+# How many combinations of types a def may have (#724): the limit, and
+# two more for each other def whose body names it. A method of the core,
+# named in a large program by a great many bodies, is called a new way
+# in many of them, where a def that calls itself with a larger type each
+# time is named by its own body and its caller's, and still stops at the
+# limit. A method is named by what follows its type's name.
+def combination_limit(name, mentions)
+  called = (name.split("#").last or name)
+  naming = mentions.keys.count { |other| other != name && (mentions[other] or []).include?(called) }
+  COMBINATION_LIMIT + 2 * naming
 end
 
 # Whether a type says everything a code generator needs: no unknown in it.
@@ -1454,12 +1467,14 @@ def settle_pins(definitions, statements, names, fixed, starting, strict, progres
       pass = strict ? "second pass" : "first pass"
       panic("the native build's types go round in a circle and do not settle (#545), #{pass}, round #{round + 1}:\n#{(gained + lost).join("\n")}")
     end
-    busiest = definitions.find { |definition| settled.count { it.name == definition.name } > COMBINATION_LIMIT }
+    # The limit is read only past its least, where few defs are.
+    busiest = definitions.find do |definition|
+      count = settled.count { it.name == definition.name }
+      count > COMBINATION_LIMIT && count > combination_limit(definition.name, mentions)
+    end
     if busiest.some?
-      # Probe only (#710): every combination of the def, to tell a type
-      # that grows each round from a program with that many.
-      combinations = settled.select { it.name == busiest.name }.map { "  #{it.key}" }.join("\n")
-      panic("the native build compiles a def once for each combination of types it is called with, and stopped at #{COMBINATION_LIMIT} — def #{busiest.name} on line #{busiest.line} is called with a new one each time it is called, round #{round + 1}:\n#{combinations}")
+      limit = combination_limit(busiest.name, mentions)
+      panic("the native build compiles a def once for each combination of types it is called with, and stopped at #{limit} — def #{busiest.name} on line #{busiest.line} is called with a new one each time it is called")
     end
     pinned = settled
     fields = made
