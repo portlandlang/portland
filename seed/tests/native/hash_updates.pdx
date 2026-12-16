@@ -1,0 +1,34 @@
+# `name[key] = value` on a Hash is the merge it means (#723): a key
+# given, or given again, and an empty Hash filled in a block, where
+# reading a key not there yet answers nil.
+struct Named
+  name
+  type
+end
+
+def named_types(types)
+  mutable named = {}
+  types.reverse.each { named[it.name] = it.type }
+  named
+end
+
+def counted(words)
+  mutable counts = {}
+  words.each do |word|
+    counts[word] = (counts[word] or 0) + 1
+  end
+  counts
+end
+
+mutable scores = {"ada" => 1}
+scores["grace"] = 2
+scores["ada"] = 3
+puts scores.length
+puts scores["ada"] or 0
+named = named_types([Named.new(name: "one", type: "Integer"), Named.new(name: "two", type: "String"), Named.new(name: "one", type: "Float")])
+puts named.length
+puts named["one"] or "none"
+counts = counted(["a", "b", "a"])
+puts counts["a"] or 0
+puts counts["b"] or 0
+puts counts.keys.join(",")

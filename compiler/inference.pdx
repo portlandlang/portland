@@ -1266,6 +1266,18 @@ end
 # One Hash from name to type as bindings of one layer (#607).
 def layer_of(names) = Bindings.new(near: names, far: nil)
 
+# Whether a statement is a guard written to leave (#635, #722): one that
+# leaves where a name is nil, or an `if` of an `in` test of a name whose
+# one arm ends in a way out. Told without a scope.
+def leaving_guard?(statement)
+  return true if nil_guard?(statement)
+  return false unless statement in IfNode
+  arm = statement.then_body or []
+  return false if arm.empty? || !exit?(arm.last) || !(statement.else_body or []).empty?
+  test = statement.condition
+  (test in MatchTestNode) && (test.subject in IdentifierNode)
+end
+
 
 # A type the library's table writes, as it is for the value asked (#560):
 # `element` is what the array asked holds, and `self` the array itself.
@@ -1510,6 +1522,10 @@ end
 def no_bindings = Bindings.new(near: {}, far: nil)
 
 def no_proof = [no_bindings, no_bindings]
+
+# Whether a type is a builtin's, which no struct is (#722): an array, a
+# Hash, a String, a number, a Boolean, or a Symbol.
+def no_struct_type?(type) = (type in ArrayType) || (type in HashType) || [StringType.new, IntegerType.new, FloatType.new, BooleanType.new, SymbolType.new].include?(type)
 
 # Whether a node holds a `break` that is the block's own around it: not
 # one inside a loop, which is the loop's, nor one inside a block handed
@@ -1865,12 +1881,17 @@ def settled_arm(node, types)
 end
 
 # Whether a statement always leaves as the native build runs it (#635):
-# a guard that leaves where a name is nil, of a name that holds only nil.
-# What follows it never runs, and is passed over. An `in` test of a
-# struct never made settles too (#572), but whether a struct is made is
-# not among what a walk records reading, so a body passed over for it
-# would not be walked again once the struct is made.
-def settled_leaves?(statement, types) = nil_guard?(statement) && always_nil?(statement.condition, types)
+# a guard that leaves where a name is nil, of a name that holds only nil,
+# or one that leaves where a name is of a type, of a name that holds that
+# type (#722). What follows it never runs, and is passed over. An `in`
+# test of a struct never made settles false too (#572), but whether a
+# struct is made is not among what a walk records reading, so a body
+# passed over for it would not be walked again once the struct is made;
+# a test that settles true is read off the type held, which is.
+def settled_leaves?(statement, types)
+  return always_nil?(statement.condition, types) if nil_guard?(statement)
+  leaving_guard?(statement) && settled_test(statement.condition, types) == true
+end
 
 # Whether a body ends in `panic` as the native build runs it (#607): by
 # its own last statement, or by an `if` there that settles to an arm that
@@ -1920,6 +1941,10 @@ def settled_test(test, types)
   return nil unless binding_type(types, pattern.name) == ClassType.new(name: pattern.name)
   # A struct the program never makes is one no value is.
   return false if binding_type(types, made_key(pattern.name)).nil?
+  # A value of a type no struct is, nil or a builtin's, is never one
+  # (#722), so `return types if types in Bindings` handed an array is
+  # passed over.
+  return false if no_struct_type?(held)
   return nil unless (held in StructType) && held != ANY_STRUCT
   held.name == pattern.name
 end
@@ -2435,7 +2460,9 @@ def synthesize_index(node, types)
   end
   return MaybeType.new(inner: StringType.new) if opened == StringType.new && synthesize(node.index, types) == IntegerType.new
   # A Hash looked up by its key's type answers its value, or nothing
-  # where the key is not there (#607).
+  # where the key is not there (#607). An empty one holds no key, so
+  # `counts[word] = (counts[word] or 0) + 1` says what it holds (#723).
+  return NilType.new if (receiver in HashType) && empty_literal?(receiver)
   return maybe_of(receiver.value) if (receiver in HashType) && opened_natively(synthesize(node.index, types), types) == receiver.key
   return UnknownType.new unless (receiver in ArrayType) && synthesize(node.index, types) == IntegerType.new
   maybe_of(receiver.element)
@@ -2523,6 +2550,10 @@ def synthesize_node(node, types)
   # binds none, and reads unknown.
   in YieldNode then synthesize_name("yield", types)
   in IndexNode then synthesize_index(node, types)
+  # `name[key] = value` on a Hash, which the parser writes as the name
+  # rebound to the update, is the Hash it merges into, as the native build
+  # reads it (#723). The checker reads unknown.
+  in IndexUpdateNode then (native_reading?(types) && (synthesize_name(node.name, types) in HashType)) ? synthesize(update_as_merge(node), types) : UnknownType.new
   # `self` is the receiver, which only the native build's pinning binds,
   # as the first parameter of a method (#525).
   in SelfNode then synthesize_name("self", types)
@@ -2743,6 +2774,17 @@ end
 # The name a def that never reads what its block answers is bound under
 # (#671), which no def, field, or local is spelled as.
 def unread_block_key(name) = "#{name} reads no block"
+
+# `name[key] = value` on a Hash, which the parser writes as the name
+# rebound to the update, as the merge it means (#723): the Hash with that
+# key's value given, `name.merge({key => value})`. A Hash is never
+# changed in place natively, and read so, an empty Hash filled this way
+# says what it holds, as one merged into does (#607).
+def update_as_merge(update)
+  line = update.line
+  given = hash_node([pair_node(update.index, update.value, line: line)], line: line)
+  method_call_node(identifier_node(update.name, line: line), "merge", [given], nil, line: line)
+end
 
 # What a proof binds where its condition is false, and where it is true:
 # a proof is the two, and each is there, read through `or` so what answers

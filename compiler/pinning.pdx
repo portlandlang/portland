@@ -102,9 +102,6 @@ struct GatheredRound
   top
 end
 
-# The calls a round gathered, sorted by the name each calls (#537): the
-# names in the order first met, and beside each, its calls in the order
-# first met, each way of calling it once.
 # A field the gathered calls made (#717): its key, and the types it was
 # handed, one for each way it was made.
 struct MadeField
@@ -117,11 +114,6 @@ end
 struct Making
   name
   fields
-end
-
-struct NamedCalls
-  names
-  calls
 end
 
 # What a walk over statements has gathered: the bindings in scope, and the
@@ -225,7 +217,7 @@ def answer_candidates(body, parameters, answers, names)
   mutable left = false
   body.each do |statement|
     next if left
-    left = nil_guard?(statement) && settled_leaves?(statement, with_bindings(answers, walk.bindings))
+    left = leaving_guard?(statement) && settled_leaves?(statement, with_bindings(answers, walk.bindings))
     after = pin_statement(statement, walk, answers, names)
     scope = with_bindings(answers, loop_scope(statement, walk, after))
     found += return_types_in(statement, scope)
@@ -287,7 +279,7 @@ def body_answer(body, parameters, answers, names)
   mutable left = false
   body.each do |statement|
     next if left
-    left = nil_guard?(statement) && settled_leaves?(statement, with_bindings(answers, walk.bindings))
+    left = leaving_guard?(statement) && settled_leaves?(statement, with_bindings(answers, walk.bindings))
     after = pin_statement(statement, walk, answers, names)
     scope = with_bindings(answers, loop_scope(statement, walk, after))
     early += return_types_in(statement, scope)
@@ -372,30 +364,21 @@ end
 # name, a `yield`, or a `return`.
 def called_with(name, arguments) = PinnedCall.new(name: name, arguments: arguments, handed: nil, leaves: false, made: nil)
 
-# Gathered calls sorted by the name each calls (#537), each way of
-# calling a name kept once. A lookup by name is then one search of the
-# names, where it was a walk of every call.
+# Gathered calls sorted by the name each calls (#537), as a Hash of each
+# name to its calls, the names and each name's calls in the order first
+# met, each way of calling a name kept once. A lookup by name is then one
+# read of the Hash, where it was a walk of every call.
 def calls_by_name(calls)
-  mutable names = []
-  mutable sorted = []
+  mutable sorted = {}
   calls.each do |call|
-    place = names.index(call.name)
-    if place.nil?
-      names << call.name
-      sorted << [call]
-    else
-      held = sorted[place] or []
-      sorted[place] = held + [call] unless held.include?(call)
-    end
+    held = (sorted[call.name] or [])
+    sorted[call.name] = held + [call] unless held.include?(call)
   end
-  NamedCalls.new(names: names, calls: sorted)
+  sorted
 end
 
 # The calls of one name among calls sorted by name.
-def calls_of(sorted, name)
-  place = sorted.names.index(name)
-  place.nil? ? [] : (sorted.calls[place] or [])
-end
+def calls_of(sorted, name) = (sorted[name] or [])
 
 # What differs between one round's answers and the next's (#537): each
 # entry added, dropped, or changed, sorted by how a body would have read
@@ -674,27 +657,16 @@ end
 # field.
 def made_fields(calls)
   # Each way a struct is made is read once, and a field's types are kept
-  # at the field's place, found by one search of the keys (#537).
-  mutable keys = []
-  mutable types = []
+  # under the field's key, in the order the fields were first made (#537).
+  mutable types = {}
   calls_of(calls_by_name(calls), MAKING).each do |call|
     made = call.made or panic("pinning: a making gathered without its struct")
     made.fields.each do |handed|
       key = field_key(made.name, handed.name)
-      place = keys.index(key)
-      if place.nil?
-        keys << key
-        types << [handed.type]
-      else
-        types[place] = (types[place] or []) + [handed.type]
-      end
+      types[key] = (types[key] or []) + [handed.type]
     end
   end
-  mutable fields = []
-  keys.each_with_index do |key, place|
-    fields << MadeField.new(name: key, types: (types[place] or []))
-  end
-  fields
+  types.keys.map { |key| MadeField.new(name: key, types: (types[key] or [])) }
 end
 
 # Where a field is made holding a type (#718): the combination whose body
@@ -755,26 +727,15 @@ end
 # structs is looked up in. `shapes` is every method's shape of call,
 # keyed by its struct and its name.
 def method_owners(shapes, structs)
-  mutable names = []
-  mutable owners = []
+  mutable owners = {}
   shapes.each do |shape|
     parts = shape.name.slice(0, shape.name.length - 1).split("#")
     owner = parts.first or ""
     name = parts.last or ""
     next unless parts.length == 2 && structs.include?(owner)
-    place = names.index(name)
-    if place.nil?
-      names << name
-      owners << [owner]
-    else
-      owners[place] = (owners[place] or []) + [owner]
-    end
+    owners[name] = (owners[name] or []) + [owner]
   end
-  mutable bound = []
-  names.each_with_index do |name, place|
-    bound << NamedType.new(name: any_method_key(name), type: MethodOwners.new(names: (owners[place] or [])))
-  end
-  bound
+  owners.keys.map { |name| NamedType.new(name: any_method_key(name), type: MethodOwners.new(names: (owners[name] or []))) }
 end
 
 # A statement of a struct's method with each of the struct's own methods
@@ -1168,7 +1129,7 @@ def pin_statements(statements, walk, answers, names)
   mutable left = false
   statements.each do |statement|
     next if left
-    left = nil_guard?(statement) && settled_leaves?(statement, with_bindings(answers, current.bindings))
+    left = leaving_guard?(statement) && settled_leaves?(statement, with_bindings(answers, current.bindings))
     current = pin_statement(statement, current, answers, names)
   end
   current
@@ -1712,7 +1673,7 @@ def written_empty?(body, parameters, answers, names)
   mutable left = false
   body.each do |statement|
     next if left
-    left = nil_guard?(statement) && settled_leaves?(statement, with_bindings(answers, walk.bindings))
+    left = leaving_guard?(statement) && settled_leaves?(statement, with_bindings(answers, walk.bindings))
     reached << statement
     walk = pin_statement(statement, walk, answers, names)
   end

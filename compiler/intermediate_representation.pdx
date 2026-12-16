@@ -449,7 +449,7 @@ end
 # `panic`. Pinning reads only the first, which a round's re-walk tracks
 # (#537); here the arm settles as pinning left the types.
 def always_leaves?(statement, types)
-  return true if nil_guard?(statement) && settled_leaves?(statement, types)
+  return true if leaving_guard?(statement) && settled_leaves?(statement, types)
   return false unless statement in IfNode
   taken = settled_arm(statement, types)
   return false if taken.nil?
@@ -942,6 +942,8 @@ def lower_statement(statement, bindings, context)
   in AssignmentNode(name:, value:)
     refuse_native("a parameter declared mutable", statement) if value.nil?
     return lower_append(statement, value, bindings, context) if value in AppendNode
+    # `name[key] = value` on a Hash is built as the merge it means (#723).
+    return lower_statement(statement.with(value: update_as_merge(value)), bindings, context) if (value in IndexUpdateNode) && value.name == name && (binding_type(bindings, name) in HashType)
     # Bound to an `if` whose arms are more than one expression each, the
     # name is bound in each arm to what the arm ends in (#572).
     chosen = (case_as_if(value) or value)
