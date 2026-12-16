@@ -1805,18 +1805,24 @@ fn portland_intermediate_refuses_what_the_native_slice_does_not_hold() {
         // (#545): pinning went round in a circle on it, and names it.
         (
             "struct Box\n  value\nend\n\nfirst = Box.new(value: 1)\nsecond = Box.new(value: [first.value])\np(second)\n",
-            "the native build gives each field of a struct one type — Box.value is an Integer where one is made and a [Integer] where another is (#532)".to_string(),
+            "the native build gives each field of a struct one type — Box.value is an Integer where one is made (at the top level) and a [Integer] where another is (at the top level) (#532)".to_string(),
         ),
         // A struct outside the first step (#532).
         (
             "struct Pair\n  left\n  right\nend\nfirst = Pair.new(left: 1, right: 2)\nsecond = Pair.new(left: \"one\", right: 2)\np(first)\n",
-            "the native build gives each field of a struct one type — Pair.left is an Integer where one is made and a String where another is (#532)".to_string(),
+            "the native build gives each field of a struct one type — Pair.left is an Integer where one is made (at the top level) and a String where another is (at the top level) (#532)".to_string(),
+        ),
+        // Each is said with the def that makes it and the defs that call
+        // that one (#718).
+        (
+            "struct Box\n  value\nend\n\ndef boxed_number(number) = Box.new(value: number)\n\ndef boxed_word(word) = Box.new(value: word)\n\ndef labelled(word) = boxed_word(word)\n\nputs boxed_number(1).value\nputs labelled(\"one\").value\n",
+            "the native build gives each field of a struct one type — Box.value is an Integer where one is made (in boxed_number(Integer)) and a String where another is (in boxed_word(String), called by labelled(String)) (#532)".to_string(),
         ),
         // Nil joins with each type, so the sentence names the two that
         // make no one type, not nil beside one of them (#709).
         (
             "struct Layer\n  near\nend\n\nstruct Box\n  value\nend\n\nempty = Box.new(value: nil)\nlayered = Box.new(value: Layer.new(near: 1))\nkeyed = Box.new(value: {\"a\" => 1})\nputs empty.value.nil?\n",
-            "the native build gives each field of a struct one type — Box.value is a Layer where one is made and a {String => Integer} where another is (#532)".to_string(),
+            "the native build gives each field of a struct one type — Box.value is a Layer where one is made (at the top level) and a {String => Integer} where another is (at the top level) (#532)".to_string(),
         ),
         (
             "struct Pair\n  left\n  right\nend\nfirst = Pair.new(left: 1)\n",

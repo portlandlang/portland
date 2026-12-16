@@ -449,7 +449,7 @@ end
 # `panic`. Pinning reads only the first, which a round's re-walk tracks
 # (#537); here the arm settles as pinning left the types.
 def always_leaves?(statement, types)
-  return true if nil_guard?(statement) && settled_leaves?(statement, types)
+  return true if leaving_guard?(statement) && settled_leaves?(statement, types)
   return false unless statement in IfNode
   taken = settled_arm(statement, types)
   return false if taken.nil?
@@ -867,9 +867,6 @@ def lower_program(written, core: nil, progress: nil)
   pinned = pin_program(nodes, core: core, progress: progress)
   definitions = pinned.definitions
   statements = nodes.reject { it in DefNode }
-  # A field has one type (#532), as an array's elements have.
-  conflict = pinned.conflicts.first
-  panic("the native build gives each field of a struct one type — #{conflict} (#532)") if conflict.some?
   # Only what the program can reach is built (#572). Pinning keeps a
   # combination that only its first reading of a body names, so that the
   # types settle; nothing calls it, and it may have no type or not build.
@@ -877,8 +874,15 @@ def lower_program(written, core: nil, progress: nil)
   reached = reached_combinations(named, statements, pairs_as_bindings(pinned.shapes + pinned_answers(named.select { it.pinned? })), definitions.map { it.name })
   untyped = reached.find { !it.pinned? }
   if untyped.some?
+    # Probe only (#710): every combination reached with no type.
+    reached.reject { it.pinned? }.each { System.write_standard_error("untyped: #{(it.key or it.name)}: #{it.reason}\n") }
     panic("the native build needs one type for every value — def #{untyped.name} on line #{untyped.definition.line} has none: #{untyped.reason}")
   end
+  # A field has one type (#532), as an array's elements have. Said after
+  # a def with no type, which makes a field nothing where it hands one
+  # what the def answers, and is the cause where both are.
+  conflict = pinned.conflicts.first
+  panic("the native build gives each field of a struct one type — #{conflict} (#532)") if conflict.some?
   called = reached
   # Types are still read with every combination pinning settled: what a
   # local holds was worked out with them all.
@@ -942,6 +946,8 @@ def lower_statement(statement, bindings, context)
   in AssignmentNode(name:, value:)
     refuse_native("a parameter declared mutable", statement) if value.nil?
     return lower_append(statement, value, bindings, context) if value in AppendNode
+    # `name[key] = value` on a Hash is built as the merge it means (#723).
+    return lower_statement(statement.with(value: update_as_merge(value)), bindings, context) if (value in IndexUpdateNode) && value.name == name && (binding_type(bindings, name) in HashType)
     # Bound to an `if` whose arms are more than one expression each, the
     # name is bound in each arm to what the arm ends in (#572).
     chosen = (case_as_if(value) or value)
@@ -1370,6 +1376,10 @@ def lower_value(node, bindings, context)
       return IntermediateDefault.new(type: fallback.type, value: first, fallback: fallback)
     end
     refuse_native("a condition that is #{with_article(first.type)}", left) unless first.type == BooleanType.new
+    # A right side that never runs is passed over (#722): that of an `&&`
+    # whose left always fails, or of an `||` whose left always holds.
+    decided = settled_test(left, with_bindings(inner.answers, bindings))
+    return first if (operator == "&&" && decided == false) || (operator == "||" && decided == true)
     # The right of an `&&` is read with what the left proved (#572).
     proof = shape_narrowings(left, with_bindings(inner.answers, bindings))
     second = lower_condition(right, narrowed_bindings(bindings, operator == "&&" ? when_true(proof) : when_false(proof)), inner)

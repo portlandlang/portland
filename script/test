@@ -120,7 +120,7 @@ run_step() {
       ;;
     native-tools)
       label "native tools — seed/tests/native_tools.rs: the checker, the linter, the parser, and the report built natively and held to the seed (minutes)"
-      cargo test --package portland-seed --quiet --test native_tools
+      cargo test --package portland-seed --quiet --test native_tools the_build_built_natively
       ;;
     *)
       echo "script/test: no step named '$1'" >&2

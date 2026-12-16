@@ -1,0 +1,14 @@
+# An `in` test of a struct settles by the type held (#722): an array is
+# never the struct, so the guard is passed over, and the struct always
+# is, so the guard always leaves and what follows it is passed over.
+struct Layer
+  near
+end
+
+def size_of(value)
+  return value.near if value in Layer
+  value.length
+end
+
+puts size_of([1, 2])
+puts size_of(Layer.new(near: 5))
