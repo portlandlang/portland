@@ -1456,7 +1456,10 @@ def settle_pins(definitions, statements, names, fixed, starting, strict, progres
     end
     busiest = definitions.find { |definition| settled.count { it.name == definition.name } > COMBINATION_LIMIT }
     if busiest.some?
-      panic("the native build compiles a def once for each combination of types it is called with, and stopped at #{COMBINATION_LIMIT} — def #{busiest.name} on line #{busiest.line} is called with a new one each time it is called")
+      # Probe only (#710): every combination of the def, to tell a type
+      # that grows each round from a program with that many.
+      combinations = settled.select { it.name == busiest.name }.map { "  #{it.key}" }.join("\n")
+      panic("the native build compiles a def once for each combination of types it is called with, and stopped at #{COMBINATION_LIMIT} — def #{busiest.name} on line #{busiest.line} is called with a new one each time it is called, round #{round + 1}:\n#{combinations}")
     end
     pinned = settled
     fields = made
