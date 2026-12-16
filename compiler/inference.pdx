@@ -1269,15 +1269,16 @@ end
 def layer_of(names) = Bindings.new(near: names, far: nil)
 
 # Whether a statement is a guard written to leave (#635, #722): one that
-# leaves where a name is nil, or an `if` of an `in` test of a name whose
-# one arm ends in a way out. Told without a scope.
+# leaves where a name is nil, or an `if` with one arm empty and the other
+# ending in a way out, as `return x if …` and `return x unless …` are.
+# Told without a scope.
 def leaving_guard?(statement)
   return true if nil_guard?(statement)
   return false unless statement in IfNode
-  arm = statement.then_body or []
-  return false if arm.empty? || !exit?(arm.last) || !(statement.else_body or []).empty?
-  test = statement.condition
-  (test in MatchTestNode) && (test.subject in IdentifierNode)
+  taken = statement.then_body or []
+  other = statement.else_body or []
+  return !taken.empty? && exit?(taken.last) if other.empty?
+  taken.empty? && exit?(other.last)
 end
 
 
@@ -1884,15 +1885,20 @@ end
 
 # Whether a statement always leaves as the native build runs it (#635):
 # a guard that leaves where a name is nil, of a name that holds only nil,
-# or one that leaves where a name is of a type, of a name that holds that
-# type (#722). What follows it never runs, and is passed over. An `in`
+# or one whose test settles to the arm that leaves (#722), as
+# `return plain unless (plain in MaybeType) && …` does where `plain` is
+# not a maybe. What follows it never runs, and is passed over. An `in`
 # test of a struct never made settles false too (#572), but whether a
 # struct is made is not among what a walk records reading, so a body
-# passed over for it would not be walked again once the struct is made;
-# a test that settles true is read off the type held, which is.
+# passed over for it would not be walked again once the struct is made:
+# here a test is settled by the types held alone.
 def settled_leaves?(statement, types)
   return always_nil?(statement.condition, types) if nil_guard?(statement)
-  leaving_guard?(statement) && settled_test(statement.condition, types) == true
+  return false unless leaving_guard?(statement)
+  verdict = settled_test(statement.condition, types, made_counts: false)
+  return false if verdict.nil?
+  arm = verdict ? (statement.then_body or []) : (statement.else_body or [])
+  !arm.empty? && exit?(arm.last)
 end
 
 # Whether a body ends in `panic` as the native build runs it (#607): by
@@ -1910,15 +1916,17 @@ end
 
 # Whether a condition holds whichever way the program goes, as the native
 # build reads it (#572), or nil where it may go either way. Each test it
-# settles reads only names, so one left unread changes nothing.
-def settled_test(test, types)
+# settles reads only names, so one left unread changes nothing. With
+# `made_counts` false, a struct never made is not taken to settle an `in`
+# test (#722).
+def settled_test(test, types, made_counts: true)
   # `nil?` of a name that holds only nil is true (#635), and `empty?` of
   # one that holds an array nothing goes into (#637).
   return true if always_nil?(test, types) || always_empty?(test, types)
   # Two tests joined settle where one side decides them (#675).
   if test in LogicalNode
-    left = settled_test(test.left, types)
-    right = settled_test(test.right, types)
+    left = settled_test(test.left, types, made_counts: made_counts)
+    right = settled_test(test.right, types, made_counts: made_counts)
     if test.operator == "&&"
       return false if left == false || right == false
       return true if left == true && right == true
@@ -1942,7 +1950,7 @@ def settled_test(test, types)
   # Otherwise only of a struct the program declares.
   return nil unless binding_type(types, pattern.name) == ClassType.new(name: pattern.name)
   # A struct the program never makes is one no value is.
-  return false if binding_type(types, made_key(pattern.name)).nil?
+  return false if made_counts && binding_type(types, made_key(pattern.name)).nil?
   # A value of a type no struct is, nil or a builtin's, is never one
   # (#722), so `return types if types in Bindings` handed an array is
   # passed over.
@@ -2472,6 +2480,13 @@ end
 
 def synthesize_logical(node, types)
   left = synthesize(node.left, types)
+  # Read as the native build runs it, a right side that never runs is
+  # passed over (#722): that of an `&&` whose left always fails, or of an
+  # `||` whose left always holds. The answer is the left's test.
+  if native_reading?(types)
+    decided = settled_test(node.left, types)
+    return BooleanType.new if (node.operator == "&&" && decided == false) || (node.operator == "||" && decided == true)
+  end
   # The right side is read under what the left proved — `x.some? && x + 1`
   # sees a plain x; `x.nil? || x + 1` likewise.
   proof = narrowings(node.left, types)

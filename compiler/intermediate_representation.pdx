@@ -1376,6 +1376,10 @@ def lower_value(node, bindings, context)
       return IntermediateDefault.new(type: fallback.type, value: first, fallback: fallback)
     end
     refuse_native("a condition that is #{with_article(first.type)}", left) unless first.type == BooleanType.new
+    # A right side that never runs is passed over (#722): that of an `&&`
+    # whose left always fails, or of an `||` whose left always holds.
+    decided = settled_test(left, with_bindings(inner.answers, bindings))
+    return first if (operator == "&&" && decided == false) || (operator == "||" && decided == true)
     # The right of an `&&` is read with what the left proved (#572).
     proof = shape_narrowings(left, with_bindings(inner.answers, bindings))
     second = lower_condition(right, narrowed_bindings(bindings, operator == "&&" ? when_true(proof) : when_false(proof)), inner)
