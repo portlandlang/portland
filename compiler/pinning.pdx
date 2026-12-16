@@ -619,7 +619,7 @@ end
 # Whether what a call hands is nothing, by place or by name (#591).
 def handed_nothing?(type) = type == NOTHING || ((type in KeywordType) && type.type == NOTHING)
 
-# The fields a round of the second pass makes, each joined with what it
+# The fields a round of pinning makes, each joined with what it
 # held the round before (#639). A field is made from the sites whose
 # type is known, so one with a site that waits on an answer refused that
 # round reads narrower than it is, and the round made from it trades
@@ -1396,8 +1396,11 @@ def settle_pins(definitions, statements, names, fixed, starting, strict, progres
     gathered = gathered_round(statements, names, answers, pinned, changed, mentions, read_before)
     walk = gathered.walk
     settled = pin_combinations(definitions, walk.calls, answers, names, strict, changed, mentions, pinned, gathered.read)
-    # A field in the second pass only widens (#639).
-    made = strict ? held_fields(fields, settled_fields(walk.calls)) : settled_fields(walk.calls)
+    # A field only widens (#639), in either pass: in the first, a field
+    # made a struct where a site waits on an answer, and nil elsewhere,
+    # read nil the round that answer was refused, and the rounds traded
+    # places (#545).
+    made = held_fields(fields, settled_fields(walk.calls))
     found = round_entries(settled, made)
     # Said while it works, where the build was asked to (#543): a round
     # that finds fewer new combinations each time is settling.
@@ -1421,13 +1424,6 @@ def settle_pins(definitions, statements, names, fixed, starting, strict, progres
       # A round that walked everything found what the shortcut had not.
       reusing = false
       checking = false
-      seen = []
-    end
-    # A circle met while reusing may be the shortcut's own, a body kept
-    # with calls a full walk would not make: the shortcut is dropped,
-    # and only a circle with every body walked is one.
-    if seen.include?(found) && reusing
-      reusing = false
       seen = []
     end
     if seen.include?(found)
