@@ -874,6 +874,8 @@ def lower_program(written, core: nil, progress: nil)
   reached = reached_combinations(named, statements, pairs_as_bindings(pinned.shapes + pinned_answers(named.select { it.pinned? })), definitions.map { it.name })
   untyped = reached.find { !it.pinned? }
   if untyped.some?
+    # Probe only (#710): every combination reached with no type.
+    reached.reject { it.pinned? }.each { System.write_standard_error("untyped: #{(it.key or it.name)}: #{it.reason}\n") }
     panic("the native build needs one type for every value — def #{untyped.name} on line #{untyped.definition.line} has none: #{untyped.reason}")
   end
   # A field has one type (#532), as an array's elements have. Said after
