@@ -618,15 +618,20 @@ def handed_nothing?(type) = type == NOTHING || ((type in KeywordType) && type.ty
 # type is known, so one with a site that waits on an answer refused that
 # round reads narrower than it is, and the round made from it trades
 # places with the round before, as answers checked one at a time do.
-# Held so, a field only widens, and the pass settles.
-def held_fields(before, made)
+# Held so, a field only widens, and the pass settles. The first pass
+# holds only a field's widening with nil (#545): a round there reads
+# with less pinned, and a struct it guessed, held, is joined with the
+# one the field holds as one of several, which every later round reads
+# back out of the field and makes again.
+def held_fields(before, made, strict)
   mutable held = {}
   before.each { |field| held[field.name] = field.type }
   mutable widened = []
   made.each do |field|
     earlier = held[field.name]
     joined = earlier.nil? ? nil : joined_pair(earlier, field.type)
-    widened << field.with(type: (joined or field.type))
+    kept = (strict || joined.nil? || nil_widened?((earlier or field.type), field.type)) ? joined : nil
+    widened << field.with(type: (kept or field.type))
   end
   made_keys = made.map { it.name }
   widened + before.reject { made_keys.include?(it.name) }
@@ -749,6 +754,15 @@ def method_owners(shapes, structs)
     owners[name] = (owners[name] or []) + [owner]
   end
   owners.keys.map { |name| NamedType.new(name: any_method_key(name), type: MethodOwners.new(names: (owners[name] or []))) }
+end
+
+# Whether two types a field held differ only by nil (#545): one of them
+# nil, or each the other or a maybe of it.
+def nil_widened?(earlier, type)
+  return true if earlier == NilType.new || type == NilType.new
+  plain_earlier = (earlier in MaybeType) ? earlier.inner : earlier
+  plain_type = (type in MaybeType) ? type.inner : type
+  plain_earlier == plain_type
 end
 
 # A statement of a struct's method with each of the struct's own methods
@@ -1438,11 +1452,11 @@ def settle_pins(definitions, statements, names, fixed, starting, strict, progres
     gathered = gathered_round(statements, names, answers, pinned, changed, mentions, read_before)
     walk = gathered.walk
     settled = pin_combinations(definitions, walk.calls, answers, names, strict, changed, mentions, pinned, gathered.read)
-    # A field only widens (#639), in either pass: in the first, a field
-    # made a struct where a site waits on an answer, and nil elsewhere,
-    # read nil the round that answer was refused, and the rounds traded
-    # places (#545).
-    made = held_fields(fields, settled_fields(walk.calls))
+    # A field only widens (#639), and in the first pass only with nil: a
+    # field made a struct where a site waits on an answer, and nil
+    # elsewhere, read nil the round that answer was refused, and the
+    # rounds traded places (#545).
+    made = held_fields(fields, settled_fields(walk.calls), strict)
     found = round_entries(settled, made)
     # Said while it works, where the build was asked to (#543): a round
     # that finds fewer new combinations each time is settling.
