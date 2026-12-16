@@ -529,7 +529,7 @@ impl Value {
                     .collect();
                 format!("{}({})", Value::symbol_source(name), inner.join(", "))
             }
-            Value::Float(value) => format_float(*value),
+            Value::Float(value) => portland_source_form::float_source(*value),
             Value::Hash(pairs) => {
                 let inner: Vec<String> = pairs
                     .iter()
@@ -569,45 +569,6 @@ impl Value {
     }
 }
 
-/// Ruby's float rendering: a float always shows its point (`1.0`, never
-/// `1`), and the infinities spell out (ADR 0018).
-fn format_float(value: f64) -> String {
-    if value.is_nan() {
-        return "NaN".to_string();
-    }
-    if value.is_infinite() {
-        return if value.is_sign_negative() {
-            "-Infinity".to_string()
-        } else {
-            "Infinity".to_string()
-        };
-    }
-    // Ruby's `Float#to_s` (#102): the shortest digits that round-trip, in
-    // fixed notation while the decimal point sits at most 15 places to
-    // their right or less than 4 to their left, scientific past that.
-    // Rust's `{:e}` gives those same shortest digits and the exponent.
-    let scientific = format!("{value:e}");
-    let (mantissa, exponent) = scientific
-        .split_once('e')
-        .expect("`{:e}` always writes an exponent");
-    let exponent: i32 = exponent.parse().expect("the exponent is an integer");
-    // Where the point falls, counted from the first digit: 1e14 has it
-    // 15 places along, 0.0001 has it 3 places before.
-    let point = exponent + 1;
-    if value == 0.0 || (-4 < point && point <= 15) {
-        // Rust's Debug is fixed across this whole range, and keeps the
-        // point on whole numbers.
-        return format!("{value:?}");
-    }
-    let mantissa = if mantissa.contains('.') {
-        mantissa.to_string()
-    } else {
-        format!("{mantissa}.0")
-    };
-    let sign = if exponent < 0 { '-' } else { '+' };
-    format!("{mantissa}e{sign}{:02}", exponent.abs())
-}
-
 impl fmt::Display for Value {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -617,7 +578,9 @@ impl fmt::Display for Value {
             Value::Array(_) | Value::Hash(_) => write!(formatter, "{}", self.inspect()),
             Value::Boolean(value) => write!(formatter, "{value}"),
             Value::EnumCase { .. } => write!(formatter, "{}", self.inspect()),
-            Value::Float(value) => write!(formatter, "{}", format_float(*value)),
+            Value::Float(value) => {
+                write!(formatter, "{}", portland_source_form::float_source(*value))
+            }
             Value::Integer(value) => write!(formatter, "{value}"),
             Value::Range {
                 end,
@@ -671,38 +634,5 @@ mod tests {
         assert!(!canonically_equal("cafe", "cafe\u{301}"));
         assert!(!canonically_equal("cafa\u{301}", "cafe\u{301}"));
         assert!(!canonically_equal("\u{e9}", "\u{e8}"));
-    }
-
-    use super::format_float;
-
-    /// #102: Ruby's `Float#to_s`, each expectation taken from Ruby 4.0.9's
-    /// own output. Fixed notation while the decimal point sits within 15
-    /// places left of it or 4 right; scientific past that, with a fractional
-    /// digit always, a signed exponent, and at least two exponent digits.
-    #[test]
-    fn floats_print_the_way_ruby_prints_them() {
-        let cases = [
-            (1e20, "1.0e+20"),
-            (1e16, "1.0e+16"),
-            (1e15, "1.0e+15"),
-            (1e14, "100000000000000.0"),
-            (123456789012345.0, "123456789012345.0"),
-            (1234567890123456.0, "1.234567890123456e+15"),
-            (0.0001, "0.0001"),
-            (0.00012, "0.00012"),
-            (0.00001, "1.0e-05"),
-            (1.5e-7, "1.5e-07"),
-            (-2.5e30, "-2.5e+30"),
-            (1.0e100, "1.0e+100"),
-            (5e-324, "5.0e-324"),
-            (1.7976931348623157e308, "1.7976931348623157e+308"),
-            (0.1, "0.1"),
-            (100.0, "100.0"),
-            (0.0, "0.0"),
-            (-0.0, "-0.0"),
-        ];
-        for (value, expected) in cases {
-            assert_eq!(format_float(value), expected, "{value:?}");
-        }
     }
 }
