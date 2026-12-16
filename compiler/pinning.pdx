@@ -1065,6 +1065,13 @@ def pin_program(written, core: nil, progress: nil)
   # builds only those reached.
   reaching = reached_keys(keys_read(gathered.top, names), gathered.read)
   reachable = gathered.read.select { reaching.key?(it.found.key) }
+  # Probe only (#710): each field made with Bindings and another struct,
+  # and where each is made.
+  made_fields(gathered.top + reachable.flat_map { it.calls }).each do |made|
+    several = unique_types(made.types.select { it in StructType })
+    next unless several.length > 1 && several.include?(StructType.new(name: "Bindings"))
+    several.each { System.write_standard_error("several: #{made.name} is #{render_pinned_type(it)}#{made_in(reachable, made.name, it)}\n") }
+  end
   top =own_bindings(pin_statements(statements, PinWalk.new(bindings: no_bindings, calls: []), answers, names).bindings)
   # A def with no combination is one nothing calls, or one called only
   # with a value whose type is not known. Of those, the program's own are

@@ -640,6 +640,8 @@ end
 # type has.
 def builtin_type_holds?(name, held)
   return nil unless %w[Array Boolean Hash Integer String].include?(name)
+  # A struct, or one of several, is never a builtin's type (#722).
+  return false if held in StructType
   return nil if (held in MaybeType) || held == ANY_STRUCT || held == NilType.new || holds_unknown?(held)
   case name
   when "Array"   then held in ArrayType
