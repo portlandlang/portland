@@ -93,11 +93,13 @@ struct CoreMethods
 end
 
 # One round's gathering (#537): the walk with every call in it, each
-# combination's own calls, and how many bodies were walked to get them.
+# combination's own calls, how many bodies were walked to get them, and
+# the top level's own calls, where what the program reaches starts.
 struct GatheredRound
   walk
   read
   again
+  top
 end
 
 # The calls a round gathered, sorted by the name each calls (#537): the
@@ -570,7 +572,7 @@ def fills_empty?(empty, type) = (empty == EMPTY_ARRAY && (type in ArrayType)) ||
 # walked.
 def gathered_round(statements, names, answers, pinned, changed, mentions, read_before)
   walk = pin_statements(statements, PinWalk.new(bindings: no_bindings, calls: []), answers, names)
-  mutable calls = twice_read_calls(statements, [], answers, names)
+  top = twice_read_calls(statements, [], answers, names)
   mutable read = []
   mutable again = 0
   pinned.each do |found|
@@ -579,9 +581,8 @@ def gathered_round(statements, names, answers, pinned, changed, mentions, read_b
     again += 1 unless kept
     made = kept ? before.calls : body_calls(found, names, answers)
     read << BodyRead.new(found: found, calls: made, keys: (kept ? before.keys : keys_read(made, names)))
-    calls += made
   end
-  GatheredRound.new(walk: walk.with(calls: calls), read: read, again: again)
+  GatheredRound.new(walk: walk.with(calls: top + read.flat_map { it.calls }), read: read, again: again, top: top)
 end
 
 # The array each def is handed in each place, by the combinations pinned
@@ -1084,6 +1085,12 @@ def pin_program(written, core: nil, progress: nil)
   # kept beside its combination to say where a field is made (#718).
   gathered = gathered_round(statements, names, answers, pinned, nil, [], [])
   walk = gathered.walk
+  # A field is refused only for what the program reaches (#545): rounds
+  # keep every combination they pinned, which a pair calling each other
+  # keeps pinned after what first called them has changed, and lowering
+  # builds only those reached.
+  reaching = reached_keys(keys_read(gathered.top, names), gathered.read)
+  reachable = gathered.read.select { reaching.key?(it.found.key) }
   top =own_bindings(pin_statements(statements, PinWalk.new(bindings: no_bindings, calls: []), answers, names).bindings)
   # A def with no combination is one nothing calls, or one called only
   # with a value whose type is not known. Of those, the program's own are
@@ -1098,7 +1105,7 @@ def pin_program(written, core: nil, progress: nil)
       listed += combinations
     end
   end
-  PinnedProgram.new(defs: listed, bindings: top, definitions: definitions, shapes: fixed + settled.fields, structs: structs, conflicts: field_conflicts(walk.calls, gathered.read))
+  PinnedProgram.new(defs: listed, bindings: top, definitions: definitions, shapes: fixed + settled.fields, structs: structs, conflicts: field_conflicts(gathered.top + reachable.flat_map { it.calls }, reachable))
 end
 
 # One statement: the calls inside it are recorded with the bindings above
@@ -1255,6 +1262,34 @@ def reached_combinations(pinned, statements, answers, names)
     waiting += inside.map { call_key(it) }.reject { reached.include?(it) }
   end
   pinned.select { reached.include?(it.key) }
+end
+
+# The keys of the combinations a round reaches (#545): those the top
+# level's calls name, and those each reached body's calls name in turn.
+# Two combinations that call each other, pinned once, would otherwise
+# keep each other pinned, and their fields typed, after what first
+# called them has changed.
+def reached_keys(top, read)
+  mutable named = {}
+  read.each { named[it.found.key] = it.keys }
+  mutable reached = {}
+  mutable order = []
+  top.each do |key|
+    next if reached.key?(key)
+    reached[key] = true
+    order << key
+  end
+  mutable index = 0
+  while index < order.length
+    current = order[index] or panic("pinning: a reached key is missing")
+    (named[current] or []).each do |key|
+      next if reached.key?(key)
+      reached[key] = true
+      order << key
+    end
+    index += 1
+  end
+  reached
 end
 
 # Whether a combination's body would be read as it was (#537): the same
